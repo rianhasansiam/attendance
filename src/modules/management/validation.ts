@@ -144,6 +144,8 @@ export const shiftSchema = z
     name: label,
     startTime: clockTime,
     endTime: clockTime,
+    officeId: idSchema.nullable().optional(),
+    unpaidBreakMinutes: z.number().int().min(0).max(1439).default(30),
     graceMinutes: z.number().int().min(0).max(180).default(15),
     halfDayThreshold: z.number().int().min(1).max(1440).default(240),
     timezone: timezoneSchema,
@@ -153,7 +155,35 @@ export const shiftSchema = z
   .refine(
     (shift) => shift.startTime !== shift.endTime,
     "Shift start and end must be different.",
-  );
+  )
+  .superRefine((shift, context) => {
+    const minutes = (time: string) => {
+      const [hour, minute] = time.split(":").map(Number);
+      return hour * 60 + minute;
+    };
+    const duration =
+      (minutes(shift.endTime) - minutes(shift.startTime) + 1440) % 1440;
+    const required = duration - shift.unpaidBreakMinutes;
+    if (required <= 0)
+      context.addIssue({
+        code: "custom",
+        path: ["unpaidBreakMinutes"],
+        message: "The unpaid break must be shorter than the scheduled shift.",
+      });
+    if (required > 0 && shift.halfDayThreshold > required)
+      context.addIssue({
+        code: "custom",
+        path: ["halfDayThreshold"],
+        message:
+          "The half-day threshold cannot exceed regular working minutes.",
+      });
+    if (shift.graceMinutes >= duration)
+      context.addIssue({
+        code: "custom",
+        path: ["graceMinutes"],
+        message: "Arrival grace must be shorter than the scheduled shift.",
+      });
+  });
 export const assignmentSchema = z
   .object({
     employeeId: idSchema,

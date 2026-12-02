@@ -17,7 +17,7 @@
   "duration": "{sign}{hours}小时 {minutes}分钟",
   "actualStatus": "实际状态：{status}",
   "lateApproval": "迟到审批：",
-  "excusedLate": "迟到已获准 · 不计入统计",
+  "excusedLate": "到达已豁免 · 实际时间保留",
   "approvalMismatch": "审批已与考勤记录不符",
   "lateStillCounted": "审批已与考勤记录不符 · 迟到仍计入统计",
   "deleted": "已删除的信息",
@@ -77,6 +77,27 @@
     "NOT_REQUIRED": "无需验证",
     "NOT_VERIFIED": "未验证",
     "NOT_CHECKED_IN": "未签到"
+  },
+  "attendance": {
+    "inProgress": "工作日进行中",
+    "missingCheckout": "缺少签退记录",
+    "completeAtCheckout": "记录签退后才能确定最终工时。",
+    "scheduleUnknown": "历史排班不可用",
+    "regularTarget": "正常工时目标：{duration}",
+    "unpaidBreak": "无薪休息：{duration}",
+    "totalWorked": "工作：{duration}",
+    "regularWorked": "正常工时：{duration}",
+    "extraWorked": "额外工时：{duration}",
+    "shortage": "工时不足：{duration}",
+    "netPayable": "应付净时长：{duration}",
+    "approvedExtra": "已批准额外工时：{duration}",
+    "requestedExtra": "申请：{duration}",
+    "noRequest": "无额外工时申请",
+    "awaitingReview": "等待超级管理员审批",
+    "actualLate": "实际迟到：{minutes, number} 分钟",
+    "reason": "查看迟到原因",
+    "checkIn": "签到",
+    "checkOut": "签退"
   },
   "errors": {
     "REQUEST_FAILED": "无法完成请求，请重试。",
@@ -143,6 +164,7 @@
     "OFFICE_UNAVAILABLE": "请选择已启用的办公地点。",
     "EMPLOYEE_UNAVAILABLE": "请选择已启用的员工。",
     "SHIFT_UNAVAILABLE": "请选择已启用的班次。",
+    "SHIFT_OFFICE_MISMATCH": "请选择分配到该员工办公室的班次。",
     "OVERLAPPING_SHIFT": "此员工在该日期范围内已有排班。",
     "DUPLICATE_HOLIDAY": "该办公地点和日期已设置节假日。",
     "DAILY_EXPENSES_CONFIGURATION": "支出工作区尚未配置，请联系管理员。",
@@ -164,7 +186,8 @@
     "VERIFICATION_UNAVAILABLE": "暂时无法获取验证要求，请重试。",
     "OVERTIME_REASON_REQUIRED": "请先填写加班原因，再签退。",
     "OVERTIME_ALREADY_REVIEWED": "此加班申请已审核，请刷新列表。",
-    "OVERTIME_ALREADY_REQUESTED": "此考勤已有加班申请，请联系超级管理员审核更正后的考勤。"
+    "OVERTIME_ALREADY_REQUESTED": "此考勤已有加班申请，请联系超级管理员审核更正后的考勤。",
+    "LEAVE_REQUESTS_DISABLED": "请假申请现已停用。如需调整考勤，请联系管理员。"
   },
   "confirm": "确认",
   "validation": {

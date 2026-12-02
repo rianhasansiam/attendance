@@ -4,6 +4,21 @@ export type AttendanceRecord = {
   attendanceDate: string;
   checkInAt: string | null;
   checkOutAt: string | null;
+  scheduledStartAt?: string | null;
+  scheduledEndAt?: string | null;
+  timezone?: string | null;
+  requiredWorkMinutes?: number | null;
+  unpaidBreakMinutes?: number | null;
+  regularWorkedMinutes?: number | null;
+  extraWorkedMinutes?: number | null;
+  workShortageMinutes?: number | null;
+  payableOvertimeMinutes?: number;
+  attendanceState?:
+    | "NOT_CHECKED_IN"
+    | "IN_PROGRESS"
+    | "MISSING_CHECKOUT"
+    | "COMPLETE"
+    | "NON_WORKING";
   status: string;
   actualStatus?: string;
   actualLateMinutes?: number;
@@ -36,11 +51,17 @@ export type DeviceMetadata = {
 export type CheckoutPreview = {
   attendanceId: string;
   employeeName: string;
+  scheduledStartAt?: string;
   scheduledEndAt: string;
   serverTime: string;
   extraMinutes: number;
   eligible: boolean;
   timezone: string;
+  requiredWorkMinutes?: number;
+  unpaidBreakMinutes?: number;
+  workedMinutes?: number;
+  regularWorkedMinutes?: number;
+  workShortageMinutes?: number;
 };
 
 export type OvertimeRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
@@ -49,6 +70,9 @@ export type OvertimeRequest = {
   attendanceId: string;
   requestedMinutes: number;
   reason: string;
+  ruleVersion?: number;
+  requiredWorkMinutes?: number | null;
+  unpaidBreakMinutes?: number | null;
   checkInAt: string;
   scheduledEndAt: string;
   checkOutAt: string;
@@ -65,6 +89,10 @@ export type OvertimeRequest = {
     checkInAt: string | null;
     checkOutAt: string | null;
     scheduledEndAt: string | null;
+    scheduledStartAt?: string | null;
+    workedMinutes?: number;
+    requiredWorkMinutes?: number | null;
+    unpaidBreakMinutes?: number | null;
     employee: {
       id: string;
       employeeCode: string;
@@ -91,6 +119,7 @@ export type OvertimeRequestPage = {
 };
 
 export type EmployeeDay = {
+  shiftPolicyConfigured?: boolean;
   employee: {
     id: string;
     employeeCode: string;
@@ -110,6 +139,8 @@ export type EmployeeDay = {
     startTime: string;
     endTime: string;
     timezone: string;
+    unpaidBreakMinutes?: number;
+    officeId?: string | null;
   } | null;
   today: AttendanceRecord | null;
   recent: AttendanceRecord[];

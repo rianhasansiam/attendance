@@ -203,6 +203,7 @@ model Office {
   networks OfficeNetwork[]
   attendances Attendance[]
   holidays Holiday[]
+  shifts Shift[]
 }
 model OfficeNetwork {
   id String @id @default(cuid())
@@ -220,6 +221,8 @@ model Shift {
   name String
   startTime String
   endTime String
+  officeId String?
+  unpaidBreakMinutes Int @default(30)
   graceMinutes Int @default(15)
   halfDayThreshold Int @default(240)
   timezone String @default("UTC")
@@ -228,6 +231,8 @@ model Shift {
   updatedAt DateTime @updatedAt
   employees EmployeeShift[]
   attendances Attendance[]
+  office Office? @relation(fields: [officeId], references: [id], onDelete: Restrict)
+  @@index([officeId, active])
 }
 model EmployeeShift {
   id String @id @default(cuid())
@@ -280,6 +285,12 @@ model Attendance {
   scheduledStartAt DateTime?
   /// Scheduled shift end captured at check-in; null only for legacy records.
   scheduledEndAt DateTime?
+  /// Rule and working-time policy captured at check-in; legacy rows use version 1.
+  ruleVersion Int @default(2)
+  requiredWorkMinutes Int?
+  unpaidBreakMinutes Int?
+  halfDayThresholdMinutes Int?
+  shiftTimezone String?
   checkInAt DateTime?
   checkOutAt DateTime?
   checkInLatitude Float?
@@ -342,6 +353,9 @@ model OvertimeRequest {
   scheduledEndAt DateTime
   checkOutAt DateTime
   requestedMinutes Int
+  ruleVersion Int @default(2)
+  requiredWorkMinutes Int?
+  unpaidBreakMinutes Int?
   reason String @db.VarChar(1000)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

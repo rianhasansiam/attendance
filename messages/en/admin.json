@@ -51,12 +51,12 @@
     "office": "Office",
     "checkIn": "Check in",
     "checkOut": "Check out",
-    "overtime": "Approved overtime",
+    "overtime": "Net overtime & review",
     "status": "Status",
     "lateReason": "Late reason",
     "date": "Date",
     "shift": "Shift",
-    "worked": "Worked",
+    "worked": "Worked hours",
     "actualLate": "Actual late (min)",
     "department": "Department",
     "fromDate": "From date",
@@ -123,7 +123,10 @@
     "resource": "Resource",
     "reference": "Reference",
     "requestedOvertime": "Requested overtime",
-    "overtimeRequestStatus": "Overtime request"
+    "overtimeRequestStatus": "Overtime request",
+    "schedule": "Schedule",
+    "unpaidBreak": "Unpaid break (minutes)",
+    "dateAndPunches": "Date & punches"
   },
   "reports": {
     "corrected": "Attendance updated. The correction has been added to the audit log.",
@@ -148,8 +151,8 @@
     "correctionHint": "Corrections are recorded in the audit log. Enter times in your browser’s local timezone.",
     "correctionReason": "Reason for correction",
     "saveCorrection": "Save correction",
-    "page": "Page {page, number} · Times shown in your browser timezone",
-    "overtimeNote": "Across all {count, plural, one {# matching record} other {# matching records}} in the selected date range. Only matching Super Admin approvals count the full requested duration of at least 60 minutes. Pending, rejected and unapproved historical records earn zero overtime credit. Late (min) greater than 5 still deducts a fixed 30 minutes, regardless of extra work or late approval. Completed workdays below 8h 30m also deduct the missing minutes; open attendance and nonworking days have no shortage deduction.{unknown, plural, =0 {} one { # historical work-hour balance is unknown; approval-based credit and known deductions remain authoritative.} other { # historical work-hour balances are unknown; approval-based credit and known deductions remain authoritative.}}"
+    "page": "Page {page, number} · Times use each employee’s shift timezone",
+    "overtimeNote": "Across {count, plural, one {# matching record} other {# matching records}}. Net payable overtime = approved extra time minus late and shortfall deductions. Actual lateness over 5 minutes deducts 30 minutes, including excused lateness. Shortfall uses each completed day’s regular target. Pending, rejected and changed requests add no credit.{unknown, plural, =0 {} one { # historical work-hour balance is unknown.} other { # historical work-hour balances are unknown.}}"
   },
   "settings": {
     "saved": "Workspace settings saved.",
@@ -236,7 +239,9 @@
     "publicIpHint": "Use the office router’s public IPv4 or IPv6 address.",
     "overnightHint": "An earlier end time creates an overnight shift.",
     "ongoingHint": "Leave empty for an ongoing assignment.",
-    "allOfficesHint": "Leave empty to apply to all offices."
+    "allOfficesHint": "Leave empty to apply to all offices.",
+    "unpaidBreakHint": "Regular hours = scheduled duration minus this unpaid break. 08:30–17:30 with 30 minutes = 8h 30m; 09:00–17:30 with 60 minutes = 7h 30m.",
+    "shiftOfficeHint": "This shift uses the selected office timezone and can be assigned only to employees in that office."
   },
   "singular": {
     "employees": "employee",

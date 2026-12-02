@@ -1,17 +1,12 @@
 import { api } from "@/lib/api";
 import { requireEmployee } from "@/lib/auth";
-import { assertSameOrigin, rateLimit } from "@/lib/security";
-import { idSchema } from "@/modules/management/validation";
-import { cancelLeave } from "@/modules/management/workflows";
+import { assertSameOrigin } from "@/lib/security";
+import { leaveRequestsDisabled } from "@/modules/leave/disabled";
 
-export function DELETE(
-  request: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export function DELETE(request: Request) {
   return api(async () => {
     assertSameOrigin(request);
-    const user = await requireEmployee();
-    await rateLimit(`leave:${user.id}`, 10, 60);
-    return cancelLeave(user, idSchema.parse((await context.params).id));
+    await requireEmployee();
+    leaveRequestsDisabled();
   });
 }

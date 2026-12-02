@@ -29,6 +29,9 @@ const overtimeRequestSelect = {
   checkOutAt: true,
   requestedMinutes: true,
   updatedAt: true,
+  ruleVersion: true,
+  requiredWorkMinutes: true,
+  unpaidBreakMinutes: true,
 } satisfies Prisma.OvertimeRequestSelect;
 const officeSelect = {
   id: true,
@@ -45,6 +48,8 @@ const shiftSelect = {
   halfDayThreshold: true,
   timezone: true,
   active: true,
+  officeId: true,
+  unpaidBreakMinutes: true,
 } satisfies Prisma.ShiftSelect;
 const employeeSelect = {
   id: true,
@@ -63,7 +68,13 @@ const attendanceSelect = {
   status: true,
   checkInAt: true,
   checkOutAt: true,
+  scheduledStartAt: true,
   scheduledEndAt: true,
+  ruleVersion: true,
+  requiredWorkMinutes: true,
+  unpaidBreakMinutes: true,
+  halfDayThresholdMinutes: true,
+  shiftTimezone: true,
   lateMinutes: true,
   lateReason: true,
   workedMinutes: true,
@@ -83,7 +94,13 @@ const candidateSelect = {
   status: true,
   checkInAt: true,
   checkOutAt: true,
+  scheduledStartAt: true,
   scheduledEndAt: true,
+  ruleVersion: true,
+  requiredWorkMinutes: true,
+  unpaidBreakMinutes: true,
+  halfDayThresholdMinutes: true,
+  shiftTimezone: true,
   lateMinutes: true,
   workedMinutes: true,
   overtimeMinutes: true,
@@ -100,7 +117,7 @@ type DetailedAttendance = Prisma.AttendanceGetPayload<{
 }>;
 export type ReportRecord = Omit<
   DetailedAttendance,
-  "scheduledEndAt" | "lateApproval" | "overtimeRequest"
+  "lateApproval" | "overtimeRequest"
 > &
   ReturnType<typeof attendanceOutcome<AttendanceStatus>> & { derived: boolean };
 type Entry =
@@ -127,6 +144,7 @@ function sanitizedEmployee(
 function sanitizedRecord(
   record: DetailedAttendance,
   derived: boolean,
+  now = new Date(),
 ): ReportRecord {
   return {
     id: record.id,
@@ -136,10 +154,12 @@ function sanitizedRecord(
     attendanceDate: record.attendanceDate,
     checkInAt: record.checkInAt,
     checkOutAt: record.checkOutAt,
+    halfDayThresholdMinutes: record.halfDayThresholdMinutes,
+    shiftTimezone: record.shiftTimezone,
     lateMinutes: record.lateMinutes,
     lateReason: record.lateReason,
     workedMinutes: record.workedMinutes,
-    ...attendanceOutcome(record),
+    ...attendanceOutcome(record, now),
     derived,
   };
 }
@@ -176,7 +196,6 @@ async function reportEntries(
       ? { employee: { departmentId: filters.departmentId } }
       : {}),
     ...(filters.officeId ? { officeId: filters.officeId } : {}),
-    ...(filters.shiftId ? { shiftId: filters.shiftId } : {}),
     ...(scopes
       ? {
           OR: scopes.map((scope) => ({
@@ -188,6 +207,10 @@ async function reportEntries(
           })),
         }
       : {}),
+  };
+  const filteredAttendanceWhere: Prisma.AttendanceWhereInput = {
+    ...attendanceWhere,
+    ...(filters.shiftId ? { shiftId: filters.shiftId } : {}),
   };
   const employeeWhere: Prisma.EmployeeWhereInput = {
     ...(filters.employeeId ? { id: filters.employeeId } : {}),
@@ -231,7 +254,7 @@ async function reportEntries(
   async function candidates() {
     if (!scopes)
       return db.attendance.findMany({
-        where: attendanceWhere,
+        where: filteredAttendanceWhere,
         select: candidateSelect,
         take: 50001,
       });
@@ -239,7 +262,7 @@ async function reportEntries(
     let cursor: string | undefined;
     while (true) {
       const batch: Candidate[] = await db.attendance.findMany({
-        where: attendanceWhere,
+        where: filteredAttendanceWhere,
         select: candidateSelect,
         orderBy: { id: "asc" },
         take: 500,
@@ -302,11 +325,26 @@ async function reportEntries(
   ]);
   if (!scopes && (employees.length > 1000 || records.length > 50000))
     tooLarge();
+  // Office and shift filters narrow output, not whether an employee already
+  // attended that day. Query only the bounded employees eligible for derived
+  // rows, across their captured offices/shifts, to preserve transfer history.
+  const attendancePresence =
+    (filters.shiftId || filters.officeId) && employees.length
+      ? await db.attendance.findMany({
+          where: {
+            attendanceDate: dateRange,
+            employeeId: { in: employees.map((employee) => employee.id) },
+          },
+          select: { employeeId: true, attendanceDate: true, officeId: true },
+          take: 50001,
+        })
+      : null;
+  if (attendancePresence && attendancePresence.length > 50000) tooLarge();
   const scoped = new Map(scopes?.map((scope) => [scope.id, scope]));
   const key = (employeeId: string, day: string, officeId: string) =>
     `${scopes ? officeId + ":" : ""}${employeeId}:${day}`;
   const recorded = new Set(
-    records.flatMap((record) =>
+    (attendancePresence ?? records).flatMap((record) =>
       record.employeeId === null
         ? []
         : [
@@ -401,7 +439,13 @@ async function reportEntries(
             status,
             checkInAt: null,
             checkOutAt: null,
+            scheduledStartAt: null,
             scheduledEndAt: null,
+            ruleVersion: 1,
+            requiredWorkMinutes: null,
+            unpaidBreakMinutes: null,
+            halfDayThresholdMinutes: null,
+            shiftTimezone: null,
             lateMinutes: 0,
             lateReason: null,
             workedMinutes: 0,
@@ -410,6 +454,7 @@ async function reportEntries(
             overtimeRequest: null,
           },
           true,
+          now,
         ),
       });
       countRow(employee.officeId);
@@ -434,7 +479,10 @@ async function reportEntries(
     );
 }
 
-async function hydrateEntries(entries: Entry[]): Promise<ReportRecord[]> {
+async function hydrateEntries(
+  entries: Entry[],
+  now = new Date(),
+): Promise<ReportRecord[]> {
   const ids = entries
     .filter((entry) => !entry.derived)
     .map((entry) => entry.record.id);
@@ -462,7 +510,13 @@ async function hydrateEntries(entries: Entry[]): Promise<ReportRecord[]> {
       status,
       checkInAt,
       checkOutAt,
+      scheduledStartAt,
       scheduledEndAt,
+      ruleVersion,
+      requiredWorkMinutes,
+      unpaidBreakMinutes,
+      halfDayThresholdMinutes,
+      shiftTimezone,
       lateMinutes,
       workedMinutes,
       overtimeMinutes,
@@ -478,7 +532,13 @@ async function hydrateEntries(entries: Entry[]): Promise<ReportRecord[]> {
         status,
         checkInAt,
         checkOutAt,
+        scheduledStartAt,
         scheduledEndAt,
+        ruleVersion,
+        requiredWorkMinutes,
+        unpaidBreakMinutes,
+        halfDayThresholdMinutes,
+        shiftTimezone,
         lateMinutes,
         workedMinutes,
         overtimeMinutes,
@@ -487,6 +547,7 @@ async function hydrateEntries(entries: Entry[]): Promise<ReportRecord[]> {
         shift,
       },
       false,
+      now,
     );
   });
 }
@@ -499,6 +560,7 @@ export async function reportRecords(
   authorizeRole(actor.role, "ADMIN");
   return hydrateEntries(
     await reportEntries(filters, now, undefined, employeeIds),
+    now,
   );
 }
 
@@ -571,7 +633,7 @@ export async function getAdminDashboard(actor: Actor, now = new Date()) {
     ...totals,
     currentlyCheckedIn,
     recentAttendance: recentAttendance.map((record) =>
-      sanitizedRecord(record, false),
+      sanitizedRecord(record, false, now),
     ),
   };
 }
@@ -594,6 +656,7 @@ export async function getReport(actor: Actor, filters: Filters, locale = "en") {
           entry.record.checkInAt && entry.record.checkOutAt
             ? entry.record.workedMinutes
             : null,
+        requiredWorkMinutes: entry.record.requiredWorkMinutes,
       });
     }
     return {
@@ -602,6 +665,7 @@ export async function getReport(actor: Actor, filters: Filters, locale = "en") {
           (filters.page - 1) * filters.pageSize,
           filters.page * filters.pageSize,
         ),
+        now,
       ),
       total: entries.length,
       summary,
@@ -614,7 +678,7 @@ export async function getReport(actor: Actor, filters: Filters, locale = "en") {
       "REPORT_TOO_LARGE",
       "PDF reports support up to 10,000 records. Narrow the date range or filters.",
     );
-  const records = await hydrateEntries(entries);
+  const records = await hydrateEntries(entries, now);
   const { attendanceReportPdf } = await import("./attendance-pdf");
   return attendanceReportPdf(records, filters, now, locale);
 }

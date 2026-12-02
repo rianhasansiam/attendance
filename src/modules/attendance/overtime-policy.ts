@@ -3,11 +3,52 @@ const LATE_OVERTIME_DEDUCTION_THRESHOLD_MINUTES = 5;
 const LATE_OVERTIME_DEDUCTION_MINUTES = 30;
 const REQUIRED_WORKDAY_MINUTES = 510;
 
+export type WorkingTimePolicy = {
+  requiredWorkMinutes: number;
+  unpaidBreakMinutes: number;
+};
+
+export function resolveWorkingTimePolicy(
+  startsAt: Date,
+  endsAt: Date,
+  unpaidBreakMinutes: number,
+): WorkingTimePolicy {
+  const scheduledMinutes = Math.floor(
+    (endsAt.getTime() - startsAt.getTime()) / 60_000,
+  );
+  if (
+    !Number.isSafeInteger(scheduledMinutes) ||
+    scheduledMinutes <= 0 ||
+    !Number.isSafeInteger(unpaidBreakMinutes) ||
+    unpaidBreakMinutes < 0 ||
+    unpaidBreakMinutes >= scheduledMinutes
+  )
+    throw new Error(
+      "The unpaid break must be shorter than the scheduled shift.",
+    );
+  return {
+    requiredWorkMinutes: scheduledMinutes - unpaidBreakMinutes,
+    unpaidBreakMinutes,
+  };
+}
+
+export function calculateWorkedMinutes(
+  checkInAt: Date,
+  checkOutAt: Date,
+  policy?: WorkingTimePolicy,
+) {
+  const elapsed = Math.floor(
+    (checkOutAt.getTime() - checkInAt.getTime()) / 60_000,
+  );
+  return Math.max(0, elapsed - (policy?.unpaidBreakMinutes ?? 0));
+}
+
 /** Completed work after the captured shift end, before the eligibility minimum. */
 export function calculateEligibleOvertime(
   checkInAt: Date,
   checkOutAt: Date,
   scheduledEndAt: Date | null | undefined,
+  policy?: WorkingTimePolicy,
 ): number | null {
   if (!scheduledEndAt) return null;
   const startsAt = checkInAt.getTime();
@@ -18,9 +59,26 @@ export function calculateEligibleOvertime(
     endsAt < startsAt
   )
     return null;
-  return Math.max(
+  const afterEnd = Math.max(
     0,
     Math.floor((endsAt - Math.max(startsAt, dutyEndAt)) / 60_000),
+  );
+  if (!policy) return afterEnd;
+  if (
+    !Number.isSafeInteger(policy.requiredWorkMinutes) ||
+    policy.requiredWorkMinutes <= 0 ||
+    !Number.isSafeInteger(policy.unpaidBreakMinutes) ||
+    policy.unpaidBreakMinutes < 0
+  )
+    return null;
+  // Extra work is counted only after duty end and after regular net work.
+  return Math.min(
+    afterEnd,
+    Math.max(
+      0,
+      calculateWorkedMinutes(checkInAt, checkOutAt, policy) -
+        policy.requiredWorkMinutes,
+    ),
   );
 }
 
@@ -29,10 +87,12 @@ export function countedOvertimeMinutes({
   approvedOvertimeMinutes,
   lateMinutes = 0,
   completedWorkedMinutes,
+  requiredWorkMinutes,
 }: {
   approvedOvertimeMinutes: number;
   lateMinutes?: number;
   completedWorkedMinutes?: number | null;
+  requiredWorkMinutes?: number | null;
 }): number {
   const deduction =
     lateMinutes > LATE_OVERTIME_DEDUCTION_THRESHOLD_MINUTES
@@ -41,6 +101,10 @@ export function countedOvertimeMinutes({
   const workdayShortage =
     completedWorkedMinutes == null
       ? 0
-      : Math.max(0, REQUIRED_WORKDAY_MINUTES - completedWorkedMinutes);
+      : Math.max(
+          0,
+          (requiredWorkMinutes ?? REQUIRED_WORKDAY_MINUTES) -
+            completedWorkedMinutes,
+        );
   return approvedOvertimeMinutes - deduction - workdayShortage;
 }

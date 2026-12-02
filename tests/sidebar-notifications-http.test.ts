@@ -79,40 +79,36 @@ test("super admins receive pending approval and unarchived task counts only", as
   assert.deepEqual(await counts(), {
     "/admin/late-approvals": 3,
     "/admin/overtime-requests": 4,
-    "/admin/leaves": 7,
     "/office-work": 2,
   });
-  for (const query of [lateApprovals, overtimeRequests, leaves])
+  for (const query of [lateApprovals, overtimeRequests])
     assert.deepEqual(query.mock.calls[0].arguments, [
       { where: { status: "PENDING" } },
     ]);
   assert.deepEqual(officeWork.mock.calls[0].arguments, [
     { where: { status: "PENDING", archivedAt: null } },
   ]);
+  assert.equal(leaves.mock.callCount(), 0);
 });
 
 test("admins cannot access overtime or Office Work counts", async () => {
   state.role = "ADMIN";
   assert.deepEqual(await counts(), {
     "/admin/late-approvals": 3,
-    "/admin/leaves": 7,
   });
   assert.equal(overtimeRequests.mock.callCount(), 0);
   assert.equal(officeWork.mock.callCount(), 0);
 });
 
-test("employees see only their own leaves and assigned pending tasks", async () => {
+test("employees see assigned pending tasks without retired leave counters", async () => {
   state.role = "EMPLOYEE";
   state.employee = { id: "current-employee" };
   assert.deepEqual(await counts(), {
-    "/employee/leaves": 1,
     "/office-work": 2,
   });
   assert.equal(lateApprovals.mock.callCount(), 0);
   assert.equal(overtimeRequests.mock.callCount(), 0);
-  assert.deepEqual(leaves.mock.calls[0].arguments, [
-    { where: { employeeId: "current-employee", status: "PENDING" } },
-  ]);
+  assert.equal(leaves.mock.callCount(), 0);
   assert.deepEqual(officeWork.mock.calls[0].arguments, [
     {
       where: {
@@ -128,7 +124,6 @@ test("driver managers use the same task visibility as Office Work", async () => 
   state.role = "MANAGE_DRIVER";
   state.employee = { id: "driver-employee" };
   assert.deepEqual(await counts(), {
-    "/employee/leaves": 1,
     "/office-work": 2,
   });
   assert.equal(lateApprovals.mock.callCount(), 0);
@@ -138,16 +133,10 @@ test("driver managers use the same task visibility as Office Work", async () => 
   ]);
 });
 
-test("admin and employee leave destinations have separate scopes for the same account", async () => {
+test("an administrator with an employee profile has no retired leave counters", async () => {
   state.employee = { id: "admin-employee" };
   const result = await counts();
-  assert.equal(result["/admin/leaves"], 7);
-  assert.equal(result["/employee/leaves"], 1);
-  assert.deepEqual(
-    leaves.mock.calls.map((call) => call.arguments),
-    [
-      [{ where: { status: "PENDING" } }],
-      [{ where: { employeeId: "admin-employee", status: "PENDING" } }],
-    ],
-  );
+  assert.equal(result["/admin/leaves"], undefined);
+  assert.equal(result["/employee/leaves"], undefined);
+  assert.equal(leaves.mock.callCount(), 0);
 });

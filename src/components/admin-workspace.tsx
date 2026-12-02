@@ -195,11 +195,6 @@ export function AdminDashboard() {
                     {t("labels.devices")}
                     <ArrowUpRight size={12} />
                   </Link>
-                  <Link className="quick-link" href="/admin/leaves">
-                    <CalendarCheck2 size={17} />
-                    {t("labels.leaveRequests")}
-                    <ArrowUpRight size={12} />
-                  </Link>
                   <Link className="quick-link" href="/admin/late-approvals">
                     <Clock3 size={17} />
                     {t("labels.lateApprovals")}
@@ -227,35 +222,8 @@ export function AdminDashboard() {
             </div>
             <Table
               rows={data.recentAttendance}
-              columns={[
-                { key: "employee.user.name", label: t("labels.employee") },
-                { key: "office.name", label: t("labels.office") },
-                {
-                  key: "checkInAt",
-                  label: t("labels.checkIn"),
-                  format: "time",
-                },
-                {
-                  key: "checkOutAt",
-                  label: t("labels.checkOut"),
-                  format: "time",
-                },
-                {
-                  key: "approvedOvertimeMinutes",
-                  label: t("labels.overtime"),
-                  format: "overtime-duration",
-                },
-                {
-                  key: "status",
-                  label: t("labels.status"),
-                  format: "attendance-status",
-                },
-                {
-                  key: "lateReason",
-                  label: t("labels.lateReason"),
-                  format: "text",
-                },
-              ]}
+              columns={getReportColumns(t)}
+              compactCards
             />
           </section>
         </>
@@ -266,39 +234,43 @@ export function AdminDashboard() {
   );
 }
 const getReportColumns = (t: AdminTranslator) => [
-  { key: "employee.user.name", label: t("labels.employee") },
-  { key: "attendanceDate", label: t("labels.date"), format: "date" as const },
-  { key: "office.name", label: t("labels.office") },
-  { key: "shift.name", label: t("labels.shift") },
-  { key: "checkInAt", label: t("labels.checkIn"), format: "time" as const },
-  { key: "checkOutAt", label: t("labels.checkOut"), format: "time" as const },
+  {
+    key: "employee",
+    label: t("labels.employee"),
+    format: "attendance-identity" as const,
+    cardOrder: 0,
+    cardSpan: 2 as const,
+  },
+  {
+    key: "attendanceDate",
+    label: t("labels.dateAndPunches"),
+    format: "attendance-punches" as const,
+    cardOrder: 3,
+  },
+  {
+    key: "scheduledStartAt",
+    label: t("labels.schedule"),
+    format: "attendance-schedule" as const,
+    cardOrder: 4,
+  },
   {
     key: "workedMinutes",
     label: t("labels.worked"),
-    format: "duration" as const,
+    format: "attendance-hours" as const,
+    cardOrder: 5,
   },
   {
-    key: "approvedOvertimeMinutes",
+    key: "payableOvertimeMinutes",
     label: t("labels.overtime"),
-    format: "overtime-duration" as const,
+    format: "attendance-overtime" as const,
+    cardOrder: 1,
   },
-  {
-    key: "requestedOvertimeMinutes",
-    label: t("labels.requestedOvertime"),
-    format: "nullable-duration" as const,
-  },
-  {
-    key: "overtimeRequestStatus",
-    label: t("labels.overtimeRequestStatus"),
-    format: "badge" as const,
-  },
-  { key: "lateMinutes", label: t("labels.actualLate") },
   {
     key: "status",
     label: t("labels.status"),
     format: "attendance-status" as const,
+    cardOrder: 2,
   },
-  { key: "lateReason", label: t("labels.lateReason"), format: "text" as const },
 ];
 export function AdminReports({
   attendance = false,
@@ -581,6 +553,7 @@ export function AdminReports({
           <Table
             rows={items(data)}
             columns={reportColumns}
+            compactCards
             dateGroupKey={attendance ? "attendanceDate" : undefined}
             actions={
               attendance && canCorrectAttendance

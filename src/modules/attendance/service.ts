@@ -30,6 +30,8 @@ import { resolveAttendancePolicy } from "./policy";
 import {
   calculateEligibleOvertime,
   MINIMUM_ELIGIBLE_OVERTIME_MINUTES,
+  resolveWorkingTimePolicy,
+  type WorkingTimePolicy,
 } from "./overtime-policy";
 
 export const attendanceEvidenceSchema = z
@@ -219,6 +221,100 @@ export function resolveShiftAssignment(
   });
 }
 
+/** The same duration guard applies to employee checkout and manual corrections. */
+export function assertCheckoutDuration(checkInAt: Date, checkOutAt: Date) {
+  const elapsed = checkOutAt.valueOf() - checkInAt.valueOf();
+  if (!Number.isFinite(elapsed) || elapsed < 0)
+    throw new DomainError(
+      "INVALID_ATTENDANCE_TIME",
+      "Check-out must be after check-in.",
+    );
+  if (elapsed > 48 * 3600000)
+    throw new DomainError(
+      "INVALID_ATTENDANCE_TIME",
+      "Working duration cannot exceed 48 hours.",
+    );
+}
+
+type CheckoutSource = {
+  attendanceDate: Date;
+  checkInAt: Date | null;
+  scheduledStartAt: Date | null;
+  scheduledEndAt: Date | null;
+  ruleVersion: number;
+  requiredWorkMinutes: number | null;
+  unpaidBreakMinutes: number | null;
+  halfDayThresholdMinutes: number | null;
+  shiftTimezone: string | null;
+  shift: Shift;
+};
+
+function checkoutContext(attendance: CheckoutSource, now: Date) {
+  assertCheckoutDuration(attendance.checkInAt!, now);
+  if (
+    attendance.ruleVersion === 2 &&
+    (!attendance.scheduledStartAt ||
+      !attendance.scheduledEndAt ||
+      attendance.requiredWorkMinutes == null ||
+      attendance.unpaidBreakMinutes == null ||
+      attendance.halfDayThresholdMinutes == null ||
+      !attendance.shiftTimezone)
+  )
+    throw new DomainError(
+      "NO_ACTIVE_SHIFT",
+      "A valid duty schedule is required before checking out.",
+      409,
+    );
+  const timezone = attendance.shiftTimezone ?? attendance.shift.timezone;
+  const fallback =
+    !attendance.scheduledStartAt || !attendance.scheduledEndAt
+      ? getShiftWindow(
+          now,
+          { ...attendance.shift, timezone },
+          attendance.attendanceDate.toISOString().slice(0, 10),
+        )
+      : null;
+  const scheduledStartAt = attendance.scheduledStartAt ?? fallback!.startsAt;
+  const scheduledEndAt = attendance.scheduledEndAt ?? fallback!.endsAt;
+  try {
+    // A still-open legacy row adopts the new policy once, using its original
+    // business date. Completed historical rows are never upgraded here.
+    const workingTime = resolveWorkingTimePolicy(
+      scheduledStartAt,
+      scheduledEndAt,
+      attendance.ruleVersion === 2
+        ? attendance.unpaidBreakMinutes!
+        : attendance.shift.unpaidBreakMinutes,
+    );
+    if (
+      attendance.ruleVersion === 2 &&
+      attendance.requiredWorkMinutes !== workingTime.requiredWorkMinutes
+    )
+      throw new Error(
+        "Captured working-time policy does not match the schedule.",
+      );
+    return {
+      scheduledStartAt,
+      scheduledEndAt,
+      ruleVersion: 2,
+      ...workingTime,
+      halfDayThresholdMinutes:
+        attendance.halfDayThresholdMinutes ??
+        Math.min(
+          attendance.shift.halfDayThreshold,
+          workingTime.requiredWorkMinutes,
+        ),
+      shiftTimezone: timezone,
+    };
+  } catch {
+    throw new DomainError(
+      "NO_ACTIVE_SHIFT",
+      "A valid duty schedule is required before checking out.",
+      409,
+    );
+  }
+}
+
 /** An informational preview. The final locked write uses its own server time. */
 export async function previewCheckout(actor: EmployeeActor) {
   const attendance = await db.attendance.findFirst({
@@ -232,23 +328,25 @@ export async function previewCheckout(actor: EmployeeActor) {
       attendanceDate: true,
       checkInAt: true,
       checkOutAt: true,
+      scheduledStartAt: true,
       scheduledEndAt: true,
+      ruleVersion: true,
+      requiredWorkMinutes: true,
+      unpaidBreakMinutes: true,
+      halfDayThresholdMinutes: true,
+      shiftTimezone: true,
+      lateMinutes: true,
       shift: true,
     },
   });
   assertAttendanceState("CHECK_OUT", attendance);
   const serverTime = new Date();
-  const scheduledEndAt =
-    attendance!.scheduledEndAt ??
-    getShiftWindow(
-      serverTime,
-      attendance!.shift,
-      attendance!.attendanceDate.toISOString().slice(0, 10),
-    ).endsAt;
+  const captured = checkoutContext(attendance!, serverTime);
   const extraMinutes = calculateEligibleOvertime(
     attendance!.checkInAt!,
     serverTime,
-    scheduledEndAt,
+    captured.scheduledEndAt,
+    captured,
   );
   if (extraMinutes === null)
     throw new DomainError(
@@ -256,14 +354,31 @@ export async function previewCheckout(actor: EmployeeActor) {
       "A valid duty schedule is required before checking out.",
       409,
     );
+  const { workedMinutes } = calculateCheckOut(
+    attendance!.checkInAt!,
+    serverTime,
+    captured.halfDayThresholdMinutes,
+    attendance!.lateMinutes,
+    captured.scheduledEndAt,
+    captured,
+  );
   return {
     attendanceId: attendance!.id,
     employeeName: actor.name || actor.email,
-    scheduledEndAt,
+    scheduledStartAt: captured.scheduledStartAt,
+    scheduledEndAt: captured.scheduledEndAt,
     serverTime,
     extraMinutes,
-    eligible: extraMinutes >= MINIMUM_ELIGIBLE_OVERTIME_MINUTES,
-    timezone: attendance!.shift.timezone,
+    eligible: extraMinutes > MINIMUM_ELIGIBLE_OVERTIME_MINUTES,
+    requiredWorkMinutes: captured.requiredWorkMinutes,
+    unpaidBreakMinutes: captured.unpaidBreakMinutes,
+    workedMinutes,
+    regularWorkedMinutes: Math.min(workedMinutes, captured.requiredWorkMinutes),
+    workShortageMinutes: Math.max(
+      0,
+      captured.requiredWorkMinutes - workedMinutes,
+    ),
+    timezone: captured.shiftTimezone,
   };
 }
 
@@ -409,6 +524,16 @@ export async function recordAttendance(
                   "NO_ACTIVE_SHIFT",
                   "No active shift is assigned for this date.",
                 );
+              if (
+                action === "CHECK_IN" &&
+                shift.officeId &&
+                shift.officeId !== employee.officeId
+              )
+                throw new DomainError(
+                  "SHIFT_OFFICE_MISMATCH",
+                  "Your assigned shift belongs to another office. Ask an administrator to update your shift assignment.",
+                  409,
+                );
               const window = getShiftWindow(
                 now,
                 shift,
@@ -416,6 +541,15 @@ export async function recordAttendance(
                   ? openAttendance!.attendanceDate.toISOString().slice(0, 10)
                   : undefined,
               );
+              if (
+                action === "CHECK_IN" &&
+                (now.valueOf() < window.startsAt.valueOf() - 12 * 3600000 ||
+                  now.valueOf() > window.endsAt.valueOf())
+              )
+                throw new DomainError(
+                  "ATTENDANCE_DATE_MISMATCH",
+                  "The check-in time must belong to this attendance date's shift.",
+                );
               const existing =
                 action === "CHECK_OUT"
                   ? openAttendance
@@ -433,11 +567,32 @@ export async function recordAttendance(
                         }),
                     );
               assertAttendanceState(action, existing);
+              const newWorkingTime = checkout
+                ? null
+                : resolveWorkingTimePolicy(
+                    window.startsAt,
+                    window.endsAt,
+                    shift.unpaidBreakMinutes,
+                  );
+              const timePolicy = checkout
+                ? checkoutContext(openAttendance!, now)
+                : {
+                    scheduledStartAt: window.startsAt,
+                    scheduledEndAt: window.endsAt,
+                    ruleVersion: 2,
+                    ...newWorkingTime!,
+                    halfDayThresholdMinutes: Math.min(
+                      shift.halfDayThreshold,
+                      newWorkingTime!.requiredWorkMinutes,
+                    ),
+                    shiftTimezone: shift.timezone,
+                  };
               const requestedMinutes = checkout
                 ? calculateEligibleOvertime(
                     existing!.checkInAt!,
                     now,
-                    existing!.scheduledEndAt ?? window.endsAt,
+                    timePolicy.scheduledEndAt,
+                    timePolicy,
                   )
                 : null;
               if (checkout && requestedMinutes === null)
@@ -448,7 +603,7 @@ export async function recordAttendance(
                 );
               const requestOvertime =
                 requestedMinutes !== null &&
-                requestedMinutes >= MINIMUM_ELIGIBLE_OVERTIME_MINUTES;
+                requestedMinutes > MINIMUM_ELIGIBLE_OVERTIME_MINUTES;
               if (requestOvertime && !checkout?.overtimeReason)
                 throw new DomainError(
                   "OVERTIME_REASON_REQUIRED",
@@ -505,8 +660,7 @@ export async function recordAttendance(
                     const data = {
                       officeId: employee.officeId,
                       shiftId: shift.id,
-                      scheduledStartAt: window.startsAt,
-                      scheduledEndAt: window.endsAt,
+                      ...timePolicy,
                       overtimeMinutes: 0,
                       checkInAt: now,
                       checkInLatitude: location?.latitude,
@@ -517,7 +671,7 @@ export async function recordAttendance(
                       checkInCredentialId: credentialId,
                       ...calculateCheckIn(
                         now,
-                        window.startsAt,
+                        timePolicy.scheduledStartAt,
                         shift.graceMinutes,
                       ),
                     };
@@ -540,12 +694,7 @@ export async function recordAttendance(
                       where: { id: existing!.id },
                       data: {
                         checkOutAt: now,
-                        // Legacy open rows have no snapshot; establish it once using
-                        // that row's original business date and linked shift.
-                        scheduledEndAt:
-                          existing!.scheduledEndAt ?? window.endsAt,
-                        scheduledStartAt:
-                          existing!.scheduledStartAt ?? window.startsAt,
+                        ...timePolicy,
                         checkOutLatitude: location?.latitude,
                         checkOutLongitude: location?.longitude,
                         checkOutAccuracy: location?.accuracy,
@@ -555,19 +704,24 @@ export async function recordAttendance(
                         ...calculateCheckOut(
                           existing!.checkInAt!,
                           now,
-                          shift.halfDayThreshold,
+                          timePolicy.halfDayThresholdMinutes,
                           existing!.lateMinutes,
-                          existing!.scheduledEndAt ?? window.endsAt,
+                          timePolicy.scheduledEndAt,
+                          timePolicy,
                         ),
                         ...(requestOvertime
                           ? {
                               overtimeRequest: {
                                 create: {
                                   checkInAt: existing!.checkInAt!,
-                                  scheduledEndAt:
-                                    existing!.scheduledEndAt ?? window.endsAt,
+                                  scheduledEndAt: timePolicy.scheduledEndAt,
                                   checkOutAt: now,
                                   requestedMinutes: requestedMinutes!,
+                                  ruleVersion: timePolicy.ruleVersion,
+                                  requiredWorkMinutes:
+                                    timePolicy.requiredWorkMinutes,
+                                  unpaidBreakMinutes:
+                                    timePolicy.unpaidBreakMinutes,
                                   reason: checkout!.overtimeReason!,
                                 },
                               },
@@ -692,9 +846,30 @@ export async function employeeDashboard(
   });
   const now = new Date();
   const assignment = resolveShiftAssignment(employee.shifts, now);
-  const day = assignment
-    ? getShiftWindow(now, assignment.shift).attendanceDate
-    : new Date(`${shiftDate(now, employee.office.timezone)}T00:00:00Z`);
+  const assignedWindow = assignment
+    ? getShiftWindow(now, assignment.shift)
+    : null;
+  const day =
+    assignedWindow?.attendanceDate ??
+    new Date(`${shiftDate(now, employee.office.timezone)}T00:00:00Z`);
+  let assignedPolicy: WorkingTimePolicy | null = null;
+  if (
+    assignment &&
+    assignedWindow &&
+    (!assignment.shift.officeId ||
+      assignment.shift.officeId === employee.officeId)
+  ) {
+    try {
+      assignedPolicy = resolveWorkingTimePolicy(
+        assignedWindow.startsAt,
+        assignedWindow.endsAt,
+        assignment.shift.unpaidBreakMinutes,
+      );
+    } catch {
+      // Keep account and device recovery available when a persisted schedule
+      // needs repair. Attendance writes still validate the policy independently.
+    }
+  }
   const [records, devices, holiday, leave, open] = await Promise.all([
     db.attendance.findMany({
       where: { employeeId: employee.id },
@@ -770,6 +945,7 @@ export async function employeeDashboard(
       },
     },
     shift: assignment?.shift ?? null,
+    shiftPolicyConfigured: assignedPolicy !== null,
     today: record
       ? sanitizeAttendance(record)
       : {
@@ -785,6 +961,20 @@ export async function employeeDashboard(
             checkOutAt: null,
             lateMinutes: 0,
             overtimeMinutes: 0,
+            ruleVersion: 2,
+            scheduledStartAt: assignedWindow?.startsAt ?? null,
+            scheduledEndAt: assignedWindow?.endsAt ?? null,
+            requiredWorkMinutes: assignedPolicy?.requiredWorkMinutes ?? null,
+            unpaidBreakMinutes: assignedPolicy?.unpaidBreakMinutes ?? null,
+            halfDayThresholdMinutes:
+              assignment && assignedPolicy
+                ? Math.min(
+                    assignment.shift.halfDayThreshold,
+                    assignedPolicy.requiredWorkMinutes,
+                  )
+                : null,
+            shiftTimezone:
+              assignment?.shift.timezone ?? employee.office.timezone,
           }),
         },
     recent: records.map(sanitizeAttendance),

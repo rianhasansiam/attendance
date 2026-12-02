@@ -32,7 +32,7 @@ export function salarySourceDigest(value: unknown): string {
 
 function signature(payload: string) {
   return createHmac("sha256", getEnv().AUTH_SECRET)
-    .update(`salary-statement:v1:${payload}`)
+    .update(`salary-statement:v2:${payload}`)
     .digest();
 }
 

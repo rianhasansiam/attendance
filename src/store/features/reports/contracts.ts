@@ -26,6 +26,24 @@ export type AttendanceReportRow = JsonRecord & {
   attendanceDate: string;
   checkInAt: string | null;
   checkOutAt: string | null;
+  scheduledStartAt?: string | null;
+  scheduledEndAt?: string | null;
+  ruleVersion?: number;
+  requiredWorkMinutes?: number | null;
+  unpaidBreakMinutes?: number | null;
+  halfDayThresholdMinutes?: number | null;
+  shiftTimezone?: string | null;
+  timezone?: string | null;
+  regularWorkedMinutes?: number | null;
+  extraWorkedMinutes?: number | null;
+  workShortageMinutes?: number | null;
+  payableOvertimeMinutes?: number;
+  attendanceState?:
+    | "NOT_CHECKED_IN"
+    | "IN_PROGRESS"
+    | "MISSING_CHECKOUT"
+    | "COMPLETE"
+    | "NON_WORKING";
   workedMinutes: number;
   overtimeMinutes: number | null;
   approvedOvertimeMinutes: number;

@@ -76,6 +76,11 @@ export async function saveOffice(actor: Actor, raw: unknown, id?: string) {
     const result = id
       ? await tx.office.update({ where: { id }, data: input })
       : await tx.office.create({ data: officeSchema.parse(input) });
+    if (previous && previous.timezone !== result.timezone)
+      await tx.shift.updateMany({
+        where: { officeId: result.id },
+        data: { timezone: result.timezone },
+      });
     await writeAudit(
       actor.id,
       id ? "OFFICE_UPDATED" : "OFFICE_CREATED",
@@ -160,6 +165,8 @@ export async function saveShift(actor: Actor, raw: unknown, id?: string) {
           name: previous.name,
           startTime: previous.startTime,
           endTime: previous.endTime,
+          officeId: previous.officeId,
+          unpaidBreakMinutes: previous.unpaidBreakMinutes,
           graceMinutes: previous.graceMinutes,
           halfDayThreshold: previous.halfDayThreshold,
           timezone: previous.timezone,
@@ -169,6 +176,30 @@ export async function saveShift(actor: Actor, raw: unknown, id?: string) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw))
       throw new DomainError("INVALID_INPUT", "An object is required.");
     const input = shiftSchema.parse({ ...fields, ...raw });
+    if (input.officeId) {
+      const office = await tx.office.findUnique({
+        where: { id: input.officeId },
+      });
+      if (!office?.active)
+        throw new DomainError("OFFICE_UNAVAILABLE", "Choose an active office.");
+      // Office schedules always use that office's business timezone.
+      input.timezone = office.timezone;
+      if (id) {
+        const incompatible = await tx.employeeShift.findFirst({
+          where: {
+            shiftId: id,
+            employee: { officeId: { not: input.officeId } },
+          },
+          select: { id: true },
+        });
+        if (incompatible)
+          throw new DomainError(
+            "SHIFT_OFFICE_MISMATCH",
+            "This shift is assigned to an employee in another office.",
+            409,
+          );
+      }
+    }
     const result = id
       ? await tx.shift.update({ where: { id }, data: input })
       : await tx.shift.create({ data: input });
@@ -214,6 +245,12 @@ export async function saveAssignment(actor: Actor, raw: unknown, id?: string) {
         );
       if (!shift?.active)
         throw new DomainError("SHIFT_UNAVAILABLE", "Choose an active shift.");
+      if (shift.officeId && shift.officeId !== employee.officeId)
+        throw new DomainError(
+          "SHIFT_OFFICE_MISMATCH",
+          "Choose a shift for this employee's office.",
+          409,
+        );
       const overlap = await tx.employeeShift.findFirst({
         where: {
           employeeId: input.employeeId,

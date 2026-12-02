@@ -2,6 +2,10 @@ import type { AttendanceStatus } from "@prisma/client";
 import type { z } from "zod";
 import { DomainError } from "@/lib/errors";
 import {
+  resolveWorkingTimePolicy,
+  type WorkingTimePolicy,
+} from "@/modules/attendance/overtime-policy";
+import {
   calculateCheckIn,
   calculateCheckOut,
   getShiftWindow,
@@ -17,6 +21,11 @@ export function calculateCorrection(
     attendanceDate: Date;
     scheduledStartAt?: Date | null;
     scheduledEndAt?: Date | null;
+    ruleVersion?: number;
+    requiredWorkMinutes?: number | null;
+    unpaidBreakMinutes?: number | null;
+    halfDayThresholdMinutes?: number | null;
+    shiftTimezone?: string | null;
     shift: ShiftDefinition;
   },
   input: z.infer<typeof correctionSchema>,
@@ -53,13 +62,26 @@ export function calculateCorrection(
       "FUTURE_ATTENDANCE",
       "Attendance times cannot be in the future.",
     );
-  const window = getShiftWindow(
-    checkInAt ?? now,
-    previous.shift,
-    previous.attendanceDate.toISOString().slice(0, 10),
-  );
+  const unchangedArrival =
+    checkInAt && previous.checkInAt?.getTime() === checkInAt.getTime();
+  const fallbackWindow =
+    !previous.scheduledStartAt || !previous.scheduledEndAt
+      ? getShiftWindow(
+          checkInAt ?? now,
+          {
+            ...previous.shift,
+            timezone: previous.shiftTimezone ?? previous.shift.timezone,
+          },
+          previous.attendanceDate.toISOString().slice(0, 10),
+        )
+      : null;
+  const window = {
+    startsAt: previous.scheduledStartAt ?? fallbackWindow!.startsAt,
+    endsAt: previous.scheduledEndAt ?? fallbackWindow!.endsAt,
+  };
   if (
     checkInAt &&
+    !unchangedArrival &&
     (checkInAt.valueOf() < window.startsAt.valueOf() - 12 * 3600000 ||
       checkInAt.valueOf() > window.endsAt.valueOf())
   )
@@ -69,8 +91,6 @@ export function calculateCorrection(
     );
   // A checkout/status correction must not reinterpret an unchanged arrival
   // using grace or shift settings that were edited after attendance was recorded.
-  const unchangedArrival =
-    checkInAt && previous.checkInAt?.getTime() === checkInAt.getTime();
   const arrival = checkInAt
     ? unchangedArrival && previous.lateMinutes !== undefined
       ? {
@@ -91,14 +111,44 @@ export function calculateCorrection(
     previous.scheduledEndAt ?? (legacyCompleted ? null : window.endsAt);
   const scheduledStartAt =
     previous.scheduledStartAt ?? (legacyCompleted ? null : window.startsAt);
+  let workingTime: WorkingTimePolicy | undefined;
+  if (previous.ruleVersion === 2) {
+    try {
+      if (
+        !previous.scheduledStartAt ||
+        !previous.scheduledEndAt ||
+        previous.requiredWorkMinutes == null ||
+        previous.unpaidBreakMinutes == null ||
+        previous.halfDayThresholdMinutes == null ||
+        !previous.shiftTimezone
+      )
+        throw new Error("Captured working-time policy is missing.");
+      workingTime = resolveWorkingTimePolicy(
+        previous.scheduledStartAt,
+        previous.scheduledEndAt,
+        previous.unpaidBreakMinutes,
+      );
+      if (workingTime.requiredWorkMinutes !== previous.requiredWorkMinutes)
+        throw new Error(
+          "Captured working-time policy does not match the schedule.",
+        );
+    } catch {
+      throw new DomainError(
+        "NO_ACTIVE_SHIFT",
+        "A valid duty schedule is required before correcting attendance.",
+        409,
+      );
+    }
+  }
   const departure =
     checkInAt && checkOutAt
       ? calculateCheckOut(
           checkInAt,
           checkOutAt,
-          previous.shift.halfDayThreshold,
+          previous.halfDayThresholdMinutes ?? previous.shift.halfDayThreshold,
           arrival.lateMinutes,
           scheduledEndAt,
+          workingTime,
         )
       : null;
   const status: AttendanceStatus =
@@ -124,6 +174,11 @@ export function calculateCorrection(
     workedMinutes: departure?.workedMinutes ?? 0,
     scheduledStartAt,
     scheduledEndAt,
+    ruleVersion: previous.ruleVersion ?? 1,
+    requiredWorkMinutes: workingTime?.requiredWorkMinutes ?? null,
+    unpaidBreakMinutes: workingTime?.unpaidBreakMinutes ?? null,
+    halfDayThresholdMinutes: previous.halfDayThresholdMinutes ?? null,
+    shiftTimezone: previous.shiftTimezone ?? null,
     overtimeMinutes: departure ? departure.overtimeMinutes : 0,
   };
 }

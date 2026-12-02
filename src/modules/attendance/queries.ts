@@ -13,6 +13,12 @@ export const attendanceDisplaySelect = {
   overtimeMinutes: true,
   scheduledStartAt: true,
   scheduledEndAt: true,
+  ruleVersion: true,
+  requiredWorkMinutes: true,
+  unpaidBreakMinutes: true,
+  halfDayThresholdMinutes: true,
+  shiftTimezone: true,
+  shift: { select: { timezone: true } },
   lateApproval: {
     select: { id: true, status: true, checkInAt: true, lateMinutes: true },
   },

@@ -33,7 +33,7 @@ import {
 } from "./ui";
 import { useDebouncedValue } from "@/lib/client/use-debounced-value";
 import { useUrlFilters, pageFromSearch } from "@/lib/client/use-url-filters";
-import { confirmAction, promptAction } from "@/lib/client/alerts";
+import { confirmAction } from "@/lib/client/alerts";
 import { api, ClientRequestError } from "@/lib/client/request";
 import { normalizeError } from "@/store/api/errors";
 import { useErrorMessage } from "@/i18n/errors";
@@ -811,61 +811,6 @@ export function AdminResource({
                       >
                         {t("common.revoke")}
                       </button>
-                    )}
-                  </>
-                ) : resource === "leaves" ? (
-                  <>
-                    {row.status === "PENDING" && row.employee !== null && (
-                      <>
-                        <button
-                          disabled={
-                            busy || confirming || needsReconcile || isFetching
-                          }
-                          className="button small"
-                          onClick={() =>
-                            void withActionDialog(async () => {
-                              const reviewNote = await promptAction({
-                                title: t("resources.approveLeaveTitle"),
-                                inputLabel: t("resources.reviewNote"),
-                                initialValue: "",
-                                confirmText: t("resources.approveLeave"),
-                                maxLength: 1000,
-                              });
-                              if (reviewNote !== null)
-                                await mutate(String(row.id), {
-                                  status: "APPROVED",
-                                  reviewNote,
-                                });
-                            })
-                          }
-                        >
-                          {t("common.approve")}
-                        </button>
-                        <button
-                          disabled={
-                            busy || confirming || needsReconcile || isFetching
-                          }
-                          className="button small secondary"
-                          onClick={() =>
-                            void withActionDialog(async () => {
-                              const reviewNote = await promptAction({
-                                title: t("resources.declineLeaveTitle"),
-                                inputLabel: t("resources.reviewNote"),
-                                initialValue: "",
-                                confirmText: t("resources.declineLeave"),
-                                maxLength: 1000,
-                              });
-                              if (reviewNote !== null)
-                                await mutate(String(row.id), {
-                                  status: "REJECTED",
-                                  reviewNote,
-                                });
-                            })
-                          }
-                        >
-                          {t("common.decline")}
-                        </button>
-                      </>
                     )}
                   </>
                 ) : config.readOnly ? (

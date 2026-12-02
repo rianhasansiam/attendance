@@ -68,7 +68,6 @@ const adminNavigation = [
     icon: Wallet,
     canAccess: canManageDailyExpenses,
   },
-  { label: "leaves", href: "leaves", icon: CalendarDays },
   { label: "devices", href: "devices", icon: Fingerprint },
   { label: "departments", href: "departments", icon: Layers3 },
   { label: "offices", href: "offices", icon: Building2 },
@@ -83,7 +82,6 @@ const adminNavigation = [
 const employeeNavigation = [
   { label: "myDay", href: "dashboard", icon: House },
   { label: "history", href: "history", icon: CalendarCheck2 },
-  { label: "leaves", href: "leaves", icon: CalendarDays },
   { label: "myDevices", href: "devices", icon: Fingerprint },
   { label: "profile", href: "profile", icon: UserRound },
   { label: "security", href: "/account/security", icon: ShieldCheck },

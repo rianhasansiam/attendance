@@ -11,7 +11,6 @@ import {
   type FormEvent,
 } from "react";
 import {
-  ArrowRight,
   ArrowUpRight,
   Building2,
   CalendarDays,
@@ -29,6 +28,9 @@ import {
 import {
   Badge,
   AttendanceStatus,
+  AttendanceSchedule,
+  AttendanceHours,
+  AttendanceOvertime,
   date,
   duration,
   Empty,
@@ -62,11 +64,6 @@ import {
   useRevokeEmployeeDeviceMutation,
 } from "@/store/features/attendance/api";
 import {
-  useEmployeeLeavesQuery,
-  useCreateEmployeeLeaveMutation,
-  useCancelEmployeeLeaveMutation,
-} from "@/store/features/leave/api";
-import {
   recordAttendance,
   readCheckoutPreview,
   registerDevice,
@@ -90,6 +87,7 @@ import type {
   AttendanceRecord,
   CheckoutPreview,
 } from "@/store/features/attendance/contracts";
+import attendanceStyles from "./attendance-workspace.module.css";
 
 type AttendanceAttempt = {
   controller: AbortController;
@@ -102,45 +100,34 @@ function useAttendanceColumns() {
   return [
     {
       key: "attendanceDate",
-      label: t("columns.date"),
-      format: "date" as const,
+      label: t("columns.dateAndPunches"),
+      format: "attendance-punches" as const,
+      cardOrder: 0,
+      cardSpan: 2 as const,
     },
-    { key: "checkInAt", label: t("columns.checkIn"), format: "time" as const },
     {
-      key: "checkOutAt",
-      label: t("columns.checkOut"),
-      format: "time" as const,
+      key: "scheduledStartAt",
+      label: t("columns.schedule"),
+      format: "attendance-schedule" as const,
+      cardOrder: 3,
     },
     {
       key: "workedMinutes",
       label: t("columns.worked"),
-      format: "duration" as const,
+      format: "attendance-hours" as const,
+      cardOrder: 4,
     },
     {
-      key: "approvedOvertimeMinutes",
-      label: t("columns.approvedOvertime"),
-      format: "overtime-duration" as const,
-    },
-    {
-      key: "requestedOvertimeMinutes",
-      label: t("columns.requestedOvertime"),
-      format: "nullable-duration" as const,
-    },
-    {
-      key: "overtimeRequestStatus",
-      label: t("columns.overtimeStatus"),
-      format: "badge" as const,
-    },
-    { key: "lateMinutes", label: t("columns.lateMinutes") },
-    {
-      key: "lateReason",
-      label: t("columns.lateReason"),
-      format: "text" as const,
+      key: "payableOvertimeMinutes",
+      label: t("columns.overtime"),
+      format: "attendance-overtime" as const,
+      cardOrder: 1,
     },
     {
       key: "status",
       label: t("columns.status"),
       format: "attendance-status" as const,
+      cardOrder: 2,
     },
   ];
 }
@@ -468,6 +455,10 @@ export function EmployeeDashboard() {
   const policy = (office.policy || {}) as DataRow;
   const user = data.employee.user as DataRow;
   const today = data.today;
+  const dayTimezone =
+    today?.timezone ||
+    data.shift?.timezone ||
+    String(office?.timezone || "UTC");
   const approved = data.devices.filter(
     (device) => device.approved && !device.revokedAt,
   );
@@ -484,6 +475,9 @@ export function EmployeeDashboard() {
         action={<Refresh onClick={() => void refreshDay()} />}
       />
       <ErrorNotice message={error || actionError} />
+      {data.shiftPolicyConfigured === false && (
+        <Notice>{t("dashboard.shiftNeedsSetup")}</Notice>
+      )}
       {isFetching && data && (
         <p className="muted" role="status">
           {t("dashboard.refreshing")}
@@ -529,9 +523,11 @@ export function EmployeeDashboard() {
           </h2>
           <p>
             {label(office?.name)}
-            {data.shift
-              ? ` · ${label(data.shift.startTime)} – ${label(data.shift.endTime)} · ${label(data.shift.timezone)}`
-              : t("dashboard.noShift")}
+            {today?.scheduledStartAt && today?.scheduledEndAt
+              ? ` · ${time(today.scheduledStartAt, dayTimezone, locale)} – ${time(today.scheduledEndAt, dayTimezone, locale)} · ${dayTimezone}`
+              : data.shift
+                ? ` · ${label(data.shift.startTime)} – ${label(data.shift.endTime)} · ${label(data.shift.timezone)}`
+                : t("dashboard.noShift")}
           </p>
           <div className="checkin-actions">
             <button
@@ -541,6 +537,7 @@ export function EmployeeDashboard() {
                 needsReconcile ||
                 isFetching ||
                 !!today?.checkInAt ||
+                data.shiftPolicyConfigured === false ||
                 !data.shift
               }
               onClick={() => attend("CHECK_IN")}
@@ -567,23 +564,11 @@ export function EmployeeDashboard() {
           <div className="today-metrics">
             <div>
               <span>{t("dashboard.checkInLabel")}</span>
-              <strong>
-                {time(
-                  today?.checkInAt,
-                  String(office?.timezone || "UTC"),
-                  locale,
-                )}
-              </strong>
+              <strong>{time(today?.checkInAt, dayTimezone, locale)}</strong>
             </div>
             <div>
               <span>{t("dashboard.checkOutLabel")}</span>
-              <strong>
-                {time(
-                  today?.checkOutAt,
-                  String(office?.timezone || "UTC"),
-                  locale,
-                )}
-              </strong>
+              <strong>{time(today?.checkOutAt, dayTimezone, locale)}</strong>
             </div>
             <div>
               <span>{t("dashboard.workedLabel")}</span>
@@ -648,6 +633,63 @@ export function EmployeeDashboard() {
           </div>
         </section>
       </div>
+      <section className={`card ${attendanceStyles.hoursPanel}`}>
+        <div className="card-header">
+          <div>
+            <h2>{t("dashboard.workHours")}</h2>
+            <p>{t("dashboard.workHoursHint")}</p>
+          </div>
+        </div>
+        <div className="card-body">
+          <div className={attendanceStyles.dayHoursGrid}>
+            <div>
+              <h3>{t("columns.schedule")}</h3>
+              {today?.scheduledStartAt || today?.scheduledEndAt ? (
+                <AttendanceSchedule record={today as DataRow} />
+              ) : data.shift ? (
+                <div className={attendanceStyles.detailCell}>
+                  <strong>
+                    {data.shift.startTime} – {data.shift.endTime}
+                  </strong>
+                  <small>{data.shift.timezone}</small>
+                  {data.shift.unpaidBreakMinutes !== undefined && (
+                    <small>
+                      {t("dashboard.breakTime", {
+                        duration: duration(
+                          data.shift.unpaidBreakMinutes,
+                          locale,
+                        ),
+                      })}
+                    </small>
+                  )}
+                </div>
+              ) : (
+                <span className="muted">{t("dashboard.contactAdmin")}</span>
+              )}
+            </div>
+            <div>
+              <h3>{t("columns.worked")}</h3>
+              <AttendanceHours
+                record={(today || { workedMinutes: 0 }) as DataRow}
+              />
+            </div>
+            <div>
+              <h3>{t("columns.overtime")}</h3>
+              <AttendanceOvertime
+                record={
+                  (today || {
+                    approvedOvertimeMinutes: 0,
+                    payableOvertimeMinutes: 0,
+                  }) as DataRow
+                }
+              />
+            </div>
+          </div>
+          <p className={attendanceStyles.note}>
+            {t("dashboard.netOvertimeHint")}
+          </p>
+        </div>
+      </section>
       <div className="stats-grid">
         <Metric
           title={t("dashboard.todayStatus")}
@@ -699,7 +741,11 @@ export function EmployeeDashboard() {
             <ArrowUpRight size={15} />
           </Link>
         </div>
-        <Table rows={data.recent || []} columns={attendanceColumns} />
+        <Table
+          rows={data.recent || []}
+          columns={attendanceColumns}
+          compactCards
+        />
       </section>
     </>
   );
@@ -756,6 +802,9 @@ export function EmployeeHistory() {
       )}
       <section className="card">
         <div className="card-body">
+          <p className={attendanceStyles.note}>
+            {t("dashboard.netOvertimeHint")}
+          </p>
           <div className="filter-grid">
             <div className="field">
               <label htmlFor="from">{t("history.from")}</label>
@@ -784,7 +833,7 @@ export function EmployeeHistory() {
         {loading ? (
           <Loading />
         ) : (
-          <Table rows={items(data)} columns={attendanceColumns} />
+          <Table rows={items(data)} columns={attendanceColumns} compactCards />
         )}
         <Pagination
           page={page}
@@ -1013,200 +1062,6 @@ export function EmployeeDevices() {
           page={page}
           total={data?.total ?? 0}
           pageSize={data?.pageSize ?? 25}
-          loading={loading}
-          onPage={setPage}
-        />
-      </section>
-    </>
-  );
-}
-export function EmployeeLeaves() {
-  const t = useTranslations("employee");
-  const { params, update } = useUrlFilters();
-  const page = pageFromSearch(params.get("page"));
-  const setPage = (page: number) => update({ page });
-  const leavesQuery = useEmployeeLeavesQuery({ page }, useFreshness());
-  const { data, error, loading, refresh, isFetching } =
-    useQueryView(leavesQuery);
-  const [createLeave] = useCreateEmployeeLeaveMutation();
-  const [cancelLeave] = useCancelEmployeeLeaveMutation();
-  const submitting = useRef(false);
-  const [needsReconcile, setNeedsReconcile] = useState(false);
-  async function refreshLeaves() {
-    try {
-      await refresh().unwrap();
-      setNeedsReconcile(false);
-    } catch {
-      // An uncertain write must be reconciled before another submission.
-    }
-  }
-  const [show, setShow] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useEmployeeError();
-  const [success, setSuccess] = useEmployeeMessage();
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (submitting.current || needsReconcile) return;
-    submitting.current = true;
-    setBusy(true);
-    setActionError("");
-    const form = new FormData(event.currentTarget);
-    try {
-      await createLeave({
-        startDate: String(form.get("startDate") || ""),
-        endDate: String(form.get("endDate") || ""),
-        reason: String(form.get("reason") || ""),
-      }).unwrap();
-      setShow(false);
-      setPage(1);
-      setSuccess("leaves.submitted");
-    } catch (error) {
-      setActionError(error);
-      if (isAmbiguousWrite(error)) {
-        setNeedsReconcile(true);
-        await refreshLeaves();
-      }
-    } finally {
-      submitting.current = false;
-      setBusy(false);
-    }
-  }
-  async function cancel(id: string) {
-    if (submitting.current || needsReconcile) return;
-    submitting.current = true;
-    setBusy(true);
-    try {
-      if (
-        !(await confirmAction({
-          title: t("leaves.cancelTitle"),
-          text: t("leaves.cancelDescription"),
-          confirmText: t("leaves.cancelRequest"),
-          cancelText: t("leaves.keepRequest"),
-          danger: true,
-        }))
-      )
-        return;
-      setActionError("");
-      setSuccess("");
-      await cancelLeave(id).unwrap();
-      setSuccess("leaves.cancelled");
-    } catch (error) {
-      setActionError(error);
-      if (isAmbiguousWrite(error)) {
-        setNeedsReconcile(true);
-        await refreshLeaves();
-      }
-    } finally {
-      submitting.current = false;
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      <PageHeader
-        eyebrow={t("leaves.eyebrow")}
-        title={t("leaves.title")}
-        description={t("leaves.description")}
-        action={
-          <div className="page-header-actions">
-            <Refresh onClick={() => void refreshLeaves()} />
-            <button className="button" onClick={() => setShow(!show)}>
-              <Plus size={16} />
-              {t("leaves.request")}
-            </button>
-          </div>
-        }
-      />
-      <ErrorNotice message={error || (!show ? actionError : "")} />
-      {isFetching && data && (
-        <p className="muted" role="status">
-          {t("leaves.refreshing")}
-        </p>
-      )}
-      {needsReconcile && <Notice>{t("leaves.reconcile")}</Notice>}
-      {success && <Notice notify>{success}</Notice>}
-      {show && (
-        <section className="card" style={{ marginBottom: 24 }}>
-          <div className="card-header">
-            <h2>{t("leaves.newRequest")}</h2>
-          </div>
-          <form className="card-body" onSubmit={submit}>
-            <ErrorNotice message={actionError} />
-            <div className="form-grid">
-              <div className="field">
-                <label htmlFor="startDate">{t("leaves.firstDay")}</label>
-                <input required type="date" name="startDate" id="startDate" />
-              </div>
-              <div className="field">
-                <label htmlFor="endDate">{t("leaves.lastDay")}</label>
-                <input required type="date" name="endDate" id="endDate" />
-              </div>
-              <div className="field full">
-                <label htmlFor="reason">{t("common.reason")}</label>
-                <textarea
-                  required
-                  minLength={5}
-                  maxLength={1000}
-                  name="reason"
-                  id="reason"
-                  placeholder={t("leaves.reasonPlaceholder")}
-                />
-              </div>
-            </div>
-            <div className="form-actions">
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => setShow(false)}
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                disabled={busy || needsReconcile}
-                className="button"
-                type="submit"
-              >
-                {busy ? t("leaves.submitting") : t("leaves.submit")}
-                <ArrowRight size={15} />
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
-      <section className="card">
-        <div className="card-header">
-          <h2>{t("leaves.yourRequests")}</h2>
-          <CalendarDays size={18} color="var(--muted)" />
-        </div>
-        {loading ? (
-          <Loading />
-        ) : (
-          <Table
-            rows={items(data)}
-            columns={[
-              { key: "startDate", label: t("columns.from"), format: "date" },
-              { key: "endDate", label: t("columns.to"), format: "date" },
-              { key: "reason", label: t("common.reason") },
-              { key: "status", label: t("columns.status"), format: "badge" },
-              { key: "reviewNote", label: t("columns.reviewNote") },
-            ]}
-            actions={(row) =>
-              row.status === "PENDING" ? (
-                <button
-                  className="button small secondary"
-                  disabled={busy || needsReconcile}
-                  onClick={() => cancel(String(row.id))}
-                >
-                  {t("leaves.cancelRequest")}
-                </button>
-              ) : null
-            }
-          />
-        )}
-        <Pagination
-          page={page}
-          pageSize={data?.pageSize || 25}
-          total={data?.total || 0}
           loading={loading}
           onPage={setPage}
         />

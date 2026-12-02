@@ -144,6 +144,34 @@ function displayRecord(record: AttendanceRecord): AttendanceRecord {
     attendanceDate: record.attendanceDate,
     checkInAt: record.checkInAt,
     checkOutAt: record.checkOutAt,
+    ...(record.scheduledStartAt !== undefined
+      ? { scheduledStartAt: record.scheduledStartAt }
+      : {}),
+    ...(record.scheduledEndAt !== undefined
+      ? { scheduledEndAt: record.scheduledEndAt }
+      : {}),
+    ...(record.timezone !== undefined ? { timezone: record.timezone } : {}),
+    ...(record.requiredWorkMinutes !== undefined
+      ? { requiredWorkMinutes: record.requiredWorkMinutes }
+      : {}),
+    ...(record.unpaidBreakMinutes !== undefined
+      ? { unpaidBreakMinutes: record.unpaidBreakMinutes }
+      : {}),
+    ...(record.regularWorkedMinutes !== undefined
+      ? { regularWorkedMinutes: record.regularWorkedMinutes }
+      : {}),
+    ...(record.extraWorkedMinutes !== undefined
+      ? { extraWorkedMinutes: record.extraWorkedMinutes }
+      : {}),
+    ...(record.workShortageMinutes !== undefined
+      ? { workShortageMinutes: record.workShortageMinutes }
+      : {}),
+    ...(record.payableOvertimeMinutes !== undefined
+      ? { payableOvertimeMinutes: record.payableOvertimeMinutes }
+      : {}),
+    ...(record.attendanceState !== undefined
+      ? { attendanceState: record.attendanceState }
+      : {}),
     status: record.status,
     ...(record.actualStatus !== undefined
       ? { actualStatus: record.actualStatus }

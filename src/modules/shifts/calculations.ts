@@ -1,5 +1,9 @@
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
-import { calculateEligibleOvertime } from "@/modules/attendance/overtime-policy";
+import {
+  calculateEligibleOvertime,
+  calculateWorkedMinutes,
+  type WorkingTimePolicy,
+} from "@/modules/attendance/overtime-policy";
 
 export interface ShiftDefinition {
   startTime: string;
@@ -7,6 +11,8 @@ export interface ShiftDefinition {
   timezone: string;
   graceMinutes: number;
   halfDayThreshold: number;
+  unpaidBreakMinutes?: number;
+  officeId?: string | null;
 }
 
 export function shiftDate(date: Date, timezone: string): string {
@@ -61,11 +67,9 @@ export function calculateCheckOut(
   halfDayThreshold: number,
   lateMinutes: number,
   scheduledEndAt: Date | null,
+  policy?: WorkingTimePolicy,
 ) {
-  const workedMinutes = Math.max(
-    0,
-    Math.floor((checkOutAt.getTime() - checkInAt.getTime()) / 60_000),
-  );
+  const workedMinutes = calculateWorkedMinutes(checkInAt, checkOutAt, policy);
   return {
     workedMinutes,
     overtimeMinutes: calculateOvertime(
@@ -73,6 +77,7 @@ export function calculateCheckOut(
       checkOutAt,
       lateMinutes,
       scheduledEndAt,
+      policy,
     ).overtimeMinutes,
     status:
       workedMinutes < halfDayThreshold
@@ -89,10 +94,20 @@ export function calculateOvertime(
   checkOutAt: Date,
   actualLateMinutes: number,
   scheduledEndAt: Date | null,
+  policy?: WorkingTimePolicy,
 ) {
   // Preserve unknown overtime when no historical schedule was captured.
   if (!scheduledEndAt)
     return { rawOvertimeMinutes: null, overtimeMinutes: null };
+  if (policy) {
+    const extra = calculateEligibleOvertime(
+      checkInAt,
+      checkOutAt,
+      scheduledEndAt,
+      policy,
+    );
+    return { rawOvertimeMinutes: extra, overtimeMinutes: extra };
+  }
   // Keep the signed difference so early departure is a shortfall. Flooring
   // retains the existing completed-minute rule on either side of shift end.
   const endBalanceMinutes = Math.floor(
@@ -107,6 +122,7 @@ export function calculateOvertime(
       checkInAt,
       checkOutAt,
       scheduledEndAt,
+      policy,
     ),
     // Lateness already includes any arrival delay after shift end. Subtract it
     // from the end balance once, while never crediting more time than worked.

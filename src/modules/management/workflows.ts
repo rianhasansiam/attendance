@@ -6,6 +6,8 @@ import { DomainError } from "@/lib/errors";
 import { writeAudit } from "@/modules/audit/service";
 import { authorizeRole, isEmployeeRole } from "@/modules/auth/authorization";
 import { publicUserSelect } from "@/modules/employees/service";
+import { getShiftWindow } from "@/modules/shifts/calculations";
+import { resolveWorkingTimePolicy } from "@/modules/attendance/overtime-policy";
 import { calculateCorrection } from "./corrections";
 import { deleteIdentity } from "./delete-identity";
 import {
@@ -16,8 +18,6 @@ import {
 import {
   correctionSchema,
   deviceUpdateSchema,
-  leaveReviewSchema,
-  leaveSchema,
   newCorrectionSchema,
   policySchema,
   timezoneSchema,
@@ -99,154 +99,6 @@ export async function updateDevice(
     );
     return result;
   });
-}
-
-type EmployeeScope = { id: string; employee: { id: string } | null };
-function ownEmployeeId(actor: EmployeeScope) {
-  if (!actor.employee)
-    throw new DomainError(
-      "NO_EMPLOYEE",
-      "An employee profile is required.",
-      403,
-    );
-  return actor.employee.id;
-}
-
-export async function createLeave(
-  actor: EmployeeScope,
-  input: z.infer<typeof leaveSchema>,
-) {
-  const employeeId = ownEmployeeId(actor);
-  const data = {
-    employeeId,
-    startDate: utcDate(input.startDate),
-    endDate: utcDate(input.endDate),
-    reason: input.reason,
-  };
-  return db.$transaction(
-    async (tx) => {
-      const employee = await tx.employee.findUnique({
-        where: { id: employeeId, userId: actor.id },
-        select: { id: true },
-      });
-      if (!employee)
-        throw new DomainError(
-          "NO_EMPLOYEE",
-          "An employee profile is required.",
-          403,
-        );
-      const overlap = await tx.leave.findFirst({
-        where: {
-          employeeId,
-          status: { in: ["PENDING", "APPROVED"] },
-          startDate: { lte: data.endDate },
-          endDate: { gte: data.startDate },
-        },
-      });
-      if (overlap)
-        throw new DomainError(
-          "OVERLAPPING_LEAVE",
-          "An existing leave request overlaps these dates.",
-          409,
-        );
-      return tx.leave.create({ data });
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-  );
-}
-
-export async function reviewLeave(
-  actor: Actor,
-  id: string,
-  input: z.infer<typeof leaveReviewSchema>,
-) {
-  authorizeRole(actor.role, "ADMIN");
-  return db.$transaction(
-    async (tx) => {
-      const previous = await tx.leave.findUnique({
-        where: { id },
-        include: { employee: { select: { userId: true } } },
-      });
-      if (!previous)
-        throw new DomainError("NOT_FOUND", "Leave request not found.", 404);
-      if (!previous.employee)
-        throw new DomainError(
-          "EMPLOYEE_DELETED",
-          "This employee was deleted. The leave request is retained as history.",
-          409,
-        );
-      if (previous.employee.userId === actor.id)
-        throw new DomainError(
-          "SELF_APPROVAL",
-          "Another administrator must review your leave request.",
-          403,
-        );
-      if (previous.status !== "PENDING")
-        throw new DomainError(
-          "LEAVE_ALREADY_REVIEWED",
-          "This leave request has already been reviewed.",
-          409,
-        );
-      if (
-        input.status === "APPROVED" &&
-        (await tx.attendance.findFirst({
-          where: {
-            employeeId: previous.employeeId,
-            attendanceDate: { gte: previous.startDate, lte: previous.endDate },
-            checkInAt: { not: null },
-          },
-        }))
-      ) {
-        throw new DomainError(
-          "ATTENDANCE_CONFLICT",
-          "This employee has attendance during the requested leave. Resolve attendance before approving leave.",
-          409,
-        );
-      }
-      const changed = await tx.leave.updateMany({
-        where: { id, status: "PENDING" },
-        data: { ...input, reviewedById: actor.id, reviewedAt: new Date() },
-      });
-      if (changed.count !== 1)
-        throw new DomainError(
-          "LEAVE_ALREADY_REVIEWED",
-          "This leave request has already been reviewed.",
-          409,
-        );
-      const result = await tx.leave.findUniqueOrThrow({ where: { id } });
-      await writeAudit(
-        actor.id,
-        `LEAVE_${input.status}`,
-        "Leave",
-        id,
-        previous,
-        result,
-        tx,
-      );
-      return result;
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-  );
-}
-
-export async function cancelLeave(actor: EmployeeScope, id: string) {
-  const employeeId = ownEmployeeId(actor);
-  const changed = await db.leave.updateMany({
-    where: {
-      id,
-      employeeId,
-      employee: { userId: actor.id },
-      status: "PENDING",
-    },
-    data: { status: "CANCELLED" },
-  });
-  if (changed.count !== 1)
-    throw new DomainError(
-      "LEAVE_NOT_CANCELLABLE",
-      "Only your own pending leave requests can be cancelled.",
-      409,
-    );
-  return { id, status: "CANCELLED" };
 }
 
 export async function createAdministrator(
@@ -594,11 +446,39 @@ export async function createAttendanceCorrection(
           "NO_ACTIVE_SHIFT",
           "Assign a shift for this attendance date before correcting it.",
         );
+      if (
+        assignment.shift.officeId &&
+        assignment.shift.officeId !== employee.officeId
+      )
+        throw new DomainError(
+          "SHIFT_OFFICE_MISMATCH",
+          "Your assigned shift belongs to another office. Ask an administrator to update your shift assignment.",
+          409,
+        );
+      const window = getShiftWindow(
+        new Date(),
+        assignment.shift,
+        input.attendanceDate,
+      );
+      const workingTime = resolveWorkingTimePolicy(
+        window.startsAt,
+        window.endsAt,
+        assignment.shift.unpaidBreakMinutes,
+      );
       const data = calculateCorrection(
         {
           checkInAt: null,
           checkOutAt: null,
           attendanceDate,
+          scheduledStartAt: window.startsAt,
+          scheduledEndAt: window.endsAt,
+          ruleVersion: 2,
+          ...workingTime,
+          halfDayThresholdMinutes: Math.min(
+            assignment.shift.halfDayThreshold,
+            workingTime.requiredWorkMinutes,
+          ),
+          shiftTimezone: assignment.shift.timezone,
           shift: assignment.shift,
         },
         input,

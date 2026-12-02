@@ -195,6 +195,11 @@ export type SalaryAttendanceDTO = {
   checkInAt: string | null;
   checkOutAt: string | null;
   workedMinutes: number;
+  requiredWorkMinutes?: number | null;
+  unpaidBreakMinutes?: number | null;
+  regularWorkedMinutes?: number | null;
+  extraWorkedMinutes?: number | null;
+  workShortageMinutes?: number | null;
   requestedOvertimeMinutes: number | null;
   approvedOvertimeMinutes: number;
   overtimeRequestStatus: "PENDING" | "APPROVED" | "REJECTED" | null;
@@ -239,6 +244,11 @@ export type SalaryCalculationDTO = {
     payableOvertimeMinutes: number;
     records: number;
     unknownOvertimeRecords: number;
+    approvedOvertimeMinutes?: number;
+    overtimeDeductionMinutes?: number;
+    pendingOvertimeRecords?: number;
+    rejectedOvertimeRecords?: number;
+    incompleteRecords?: number;
     statusCounts: Record<string, number>;
   };
   token: string;

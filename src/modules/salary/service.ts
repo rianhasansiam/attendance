@@ -161,7 +161,7 @@ export async function listSalaryEmployees(
     from: filters.from,
     to: filters.to,
     today,
-    ongoing: filters.period === today.slice(0, 7) && filters.to >= today,
+    ongoing: filters.to >= today,
     currentPeriod: today.slice(0, 7),
     ...configuration,
   };
@@ -220,6 +220,11 @@ function attendanceDTO(record: ReportRecord): SalaryAttendanceDTO {
     checkInAt: record.checkInAt?.toISOString() ?? null,
     checkOutAt: record.checkOutAt?.toISOString() ?? null,
     workedMinutes: record.workedMinutes,
+    requiredWorkMinutes: record.requiredWorkMinutes,
+    unpaidBreakMinutes: record.unpaidBreakMinutes,
+    regularWorkedMinutes: record.regularWorkedMinutes,
+    extraWorkedMinutes: record.extraWorkedMinutes,
+    workShortageMinutes: record.workShortageMinutes,
     requestedOvertimeMinutes: record.requestedOvertimeMinutes,
     approvedOvertimeMinutes: record.approvedOvertimeMinutes,
     overtimeRequestStatus: record.overtimeRequestStatus,
@@ -230,6 +235,7 @@ function attendanceDTO(record: ReportRecord): SalaryAttendanceDTO {
       lateMinutes: record.lateMinutes,
       completedWorkedMinutes:
         record.checkInAt && record.checkOutAt ? record.workedMinutes : null,
+      requiredWorkMinutes: record.requiredWorkMinutes,
     }),
     status: record.status,
     actualStatus: record.actualStatus,
@@ -239,7 +245,7 @@ function attendanceDTO(record: ReportRecord): SalaryAttendanceDTO {
     lateApprovalStatus: record.lateApprovalStatus,
     incomplete: Boolean(record.checkInAt && !record.checkOutAt),
     derived: record.derived,
-    timezone: record.shift.timezone,
+    timezone: record.timezone ?? record.shift.timezone,
   };
 }
 
@@ -332,7 +338,7 @@ async function salarySources(
         days.payableDays,
       ),
       payableOvertimeMinutes,
-      ongoing: period === today.slice(0, 7) && to >= today,
+      ongoing: to >= today,
       settings: settingDTO(setting),
       attendance,
       summary: {
@@ -343,6 +349,22 @@ async function salarySources(
         payableOvertimeMinutes,
         records: attendance.length,
         unknownOvertimeRecords,
+        approvedOvertimeMinutes: attendance.reduce(
+          (total, row) => total + row.approvedOvertimeMinutes,
+          0,
+        ),
+        overtimeDeductionMinutes: attendance.reduce(
+          (total, row) =>
+            total + row.approvedOvertimeMinutes - row.payableOvertimeMinutes,
+          0,
+        ),
+        pendingOvertimeRecords: attendance.filter(
+          (row) => row.overtimeRequestStatus === "PENDING",
+        ).length,
+        rejectedOvertimeRecords: attendance.filter(
+          (row) => row.overtimeRequestStatus === "REJECTED",
+        ).length,
+        incompleteRecords: attendance.filter((row) => row.incomplete).length,
         statusCounts,
       },
     };

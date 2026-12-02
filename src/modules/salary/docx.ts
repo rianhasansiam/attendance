@@ -9,7 +9,6 @@ import {
   Footer,
   HeadingLevel,
   ImageRun,
-  PageBreak,
   PageNumber,
   PageOrientation,
   Paragraph,
@@ -27,7 +26,7 @@ import {
   type IParagraphOptions,
 } from "docx";
 import { formatMoney } from "@/i18n/format-money";
-import type { SalaryAttendanceDTO, SalaryCalculationDTO } from "./contracts";
+import type { SalaryCalculationDTO } from "./contracts";
 
 export const SALARY_DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -41,7 +40,7 @@ const brand = {
   shade: "F7F7F8",
 };
 const pageWidth = convertMillimetersToTwip(210);
-const margin = convertMillimetersToTwip(19);
+const margin = convertMillimetersToTwip(15);
 const contentWidth = pageWidth - margin * 2;
 
 type StatementOptions = {
@@ -56,7 +55,7 @@ function plain(value: string) {
 function text(value: string, options: IParagraphOptions = {}, bold?: boolean) {
   return new Paragraph({
     widowControl: true,
-    spacing: { before: 0, after: 90 },
+    spacing: { before: 0, after: 60 },
     ...options,
     children: [new TextRun({ text: plain(value), bold })],
   });
@@ -77,52 +76,6 @@ function date(value: string) {
   }).format(new Date(`${value}T12:00:00.000Z`));
 }
 
-function timestamp(value: string | null, timezone: string, reportDate: string) {
-  if (!value) return "—";
-  const instant = new Date(value);
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone: timezone,
-  }).formatToParts(instant);
-  const part = (name: string) =>
-    parts.find((entry) => entry.type === name)?.value;
-  const localDate = `${part("year")}-${part("month")}-${part("day")}`;
-  const time = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: timezone,
-  }).format(instant);
-  // Overnight sessions retain their next-day date instead of looking reversed.
-  return localDate === reportDate ? time : `${time}\n${date(localDate)}`;
-}
-
-function status(row: SalaryAttendanceDTO) {
-  if (row.incomplete) return "Incomplete";
-  const labels: Record<string, string> = {
-    PRESENT: "Present",
-    LATE: "Late",
-    ABSENT: "Absent",
-    HALF_DAY: "Half day",
-    LEAVE: "Leave",
-    HOLIDAY: "Holiday",
-    WEEKEND: "Weekend",
-  };
-  const label = labels[row.status] ?? row.status;
-  const notes = [label];
-  if (row.isExcusedLate) notes.push("Late arrival excused");
-  if (row.overtimeRequestStatus) {
-    notes.push(
-      `Overtime ${row.overtimeRequestStatus.toLowerCase()}: ${duration(row.requestedOvertimeMinutes ?? 0)} requested, ${duration(row.approvedOvertimeMinutes)} approved`,
-    );
-    if (!row.overtimeApprovalMatchesAttendance)
-      notes.push("Approval no longer matches attendance");
-  }
-  return notes.join("\n");
-}
-
 function cell(
   value: string,
   width: number,
@@ -132,7 +85,7 @@ function cell(
     fill,
     size = 20,
     color = brand.ink,
-    padding = 95,
+    padding = 55,
   }: {
     right?: boolean;
     bold?: boolean;
@@ -150,7 +103,7 @@ function cell(
     children: [
       new Paragraph({
         alignment: right ? AlignmentType.RIGHT : AlignmentType.LEFT,
-        spacing: { before: 0, after: 0, line: 250 },
+        spacing: { before: 0, after: 0, line: 240 },
         children: value.split("\n").map(
           (line, index) =>
             new TextRun({
@@ -188,7 +141,7 @@ function heading(value: string) {
   return text(value, {
     heading: HeadingLevel.HEADING_1,
     keepNext: true,
-    spacing: { before: 220, after: 120 },
+    spacing: { before: 150, after: 80 },
   });
 }
 
@@ -196,7 +149,7 @@ function metadata(pairs: Array<[string, string | null | undefined]>) {
   return new Paragraph({
     keepNext: true,
     widowControl: true,
-    spacing: { after: 80 },
+    spacing: { after: 60 },
     children: pairs.flatMap(([label, value], index) => [
       ...(index ? [new TextRun({ text: "   ·   " })] : []),
       new TextRun({ text: `${label} `, bold: true }),
@@ -217,7 +170,7 @@ function signatureLine(
     tabStops: [
       { type: TabStopType.LEFT, position: Math.round(contentWidth * 0.54) },
     ],
-    spacing: { before: options.before ?? 0, after: 90 },
+    spacing: { before: options.before ?? 0, after: 70 },
     children: [
       new TextRun({ text: employee, bold: options.bold, size: 20 }),
       new TextRun({ children: [new Tab()] }),
@@ -276,7 +229,7 @@ function monthEnd(period: string) {
   return end.toISOString().slice(0, 10);
 }
 
-/** Uses the same server-owned amounts and attendance projection as the preview. */
+/** One-page salary summary using the same server-owned amounts as the preview. */
 export async function salaryStatementDocx(
   data: SalaryCalculationDTO,
   options: StatementOptions = {},
@@ -315,7 +268,27 @@ export async function salaryStatementDocx(
       )
       .join(", ") || "None";
   const money = (value: string) => formatMoney(value, data.currency, "en");
-  const salaryWidth = [Math.round(contentWidth * 0.64), 0];
+  const approvedMinutes =
+    data.summary.approvedOvertimeMinutes ??
+    data.attendance.reduce(
+      (total, row) => total + row.approvedOvertimeMinutes,
+      0,
+    );
+  const deductionMinutes =
+    data.summary.overtimeDeductionMinutes ??
+    data.attendance.reduce(
+      (total, row) =>
+        total + row.approvedOvertimeMinutes - row.payableOvertimeMinutes,
+      0,
+    );
+  const pending =
+    data.summary.pendingOvertimeRecords ??
+    data.attendance.filter((row) => row.overtimeRequestStatus === "PENDING")
+      .length;
+  const incomplete =
+    data.summary.incompleteRecords ??
+    data.attendance.filter((row) => row.incomplete).length;
+  const salaryWidth = [Math.round(contentWidth * 0.56), 0];
   salaryWidth[1] = contentWidth - salaryWidth[0];
   const salaryRow = (label: string, value: string, total = false) =>
     new TableRow({
@@ -330,91 +303,21 @@ export async function salaryStatementDocx(
           bold: total,
           fill: total ? "FFF1F1" : undefined,
           color: total ? brand.red : brand.ink,
-          size: total ? 28 : 22,
+          size: total ? 26 : 20,
         }),
       ],
     });
-  const rows = [...data.attendance].sort(
-    (a, b) =>
-      a.date.localeCompare(b.date) ||
-      (a.checkInAt ?? "").localeCompare(b.checkInAt ?? "") ||
-      a.id.localeCompare(b.id),
-  );
-  const widths = [1550, 1450, 1450, 1350, 1350, contentWidth - 7150];
-  const attendanceHeaders = [
-    "Date",
-    "Check-in",
-    "Check-out",
-    "Worked",
-    "Payable overtime",
-    "Status",
-  ];
-  const attendanceRows = [
-    new TableRow({
-      tableHeader: true,
-      cantSplit: true,
-      children: attendanceHeaders.map((value, index) =>
-        cell(value, widths[index], {
-          bold: true,
-          fill: brand.shade,
-          size: 18,
-          padding: 70,
-          right: index === 3 || index === 4,
-        }),
-      ),
-    }),
-    ...rows.map(
-      (row, index) =>
-        new TableRow({
-          cantSplit: true,
-          children: [
-            date(row.date),
-            timestamp(row.checkInAt, row.timezone, row.date),
-            timestamp(row.checkOutAt, row.timezone, row.date),
-            duration(row.workedMinutes),
-            duration(row.payableOvertimeMinutes),
-            status(row),
-          ].map((value, column) =>
-            cell(value, widths[column], {
-              size: 18,
-              padding: 70,
-              right: column === 3 || column === 4,
-              fill: index % 2 ? brand.shade : undefined,
-            }),
-          ),
-        }),
-    ),
-    new TableRow({
-      cantSplit: true,
-      children: [
-        "Total",
-        "",
-        "",
-        duration(data.summary.workedMinutes),
-        duration(data.payableOvertimeMinutes),
-        `${rows.length} records`,
-      ].map((value, column) =>
-        cell(value, widths[column], {
-          size: 18,
-          bold: true,
-          padding: 70,
-          fill: "FFF1F1",
-          right: column === 3 || column === 4,
-        }),
-      ),
-    }),
-  ];
   const children: Array<Paragraph | Table> = [];
   if (logo)
     children.push(
       new Paragraph({
         keepNext: true,
-        spacing: { after: 80 },
+        spacing: { after: 50 },
         children: [
           new ImageRun({
             data: logo,
             type: "jpg",
-            transformation: { width: 130, height: 25 },
+            transformation: { width: 115, height: 22 },
             altText: {
               title: "XHYD",
               description: "XHYD company logo",
@@ -425,17 +328,17 @@ export async function salaryStatementDocx(
       }),
     );
   children.push(
-    text(brand.name, { keepNext: true, spacing: { after: 120 } }, true),
+    text(brand.name, { keepNext: true, spacing: { after: 60 } }, true),
     text("Employee Salary Statement", {
       heading: HeadingLevel.TITLE,
       keepNext: true,
-      spacing: { after: 130 },
+      spacing: { after: 80 },
     }),
     metadata([["Payroll month", periodLabel]]),
     metadata([["Attendance range", rangeLabel]]),
     new Paragraph({
       keepNext: true,
-      spacing: { after: 100 },
+      spacing: { after: 60 },
       children: [
         new TextRun({
           text: `Generated ${generated} (${data.timezone})`,
@@ -446,11 +349,11 @@ export async function salaryStatementDocx(
     }),
     text(
       data.ongoing
-        ? "Provisional calculation for an ongoing month. Overtime reflects attendance recorded so far."
+        ? "Provisional calculation for an unfinished period. Overtime reflects attendance recorded so far."
         : "Range base salary and payable overtime for the selected inclusive dates.",
       {
         keepNext: true,
-        spacing: { after: 100 },
+        spacing: { after: 60 },
       },
     ),
     heading("Employee details"),
@@ -468,7 +371,7 @@ export async function salaryStatementDocx(
       `${data.calendarDays} inclusive calendar days − ${data.weekendDays} office weekend days = ${data.payableDays} payable days`,
       {
         keepNext: true,
-        spacing: { after: 100 },
+        spacing: { after: 80 },
       },
     ),
     table(
@@ -489,9 +392,9 @@ export async function salaryStatementDocx(
           ],
         }),
         salaryRow("Monthly reference salary", money(data.monthlyBaseSalary)),
-        salaryRow("Fixed monthly divisor", String(data.salaryDivisor)),
-        salaryRow("Payable days", String(data.payableDays)),
         salaryRow("Range base salary", money(data.baseSalary)),
+        salaryRow("Approved overtime credit", duration(approvedMinutes)),
+        salaryRow("Attendance deductions", duration(deductionMinutes)),
         salaryRow(
           "Payable overtime duration",
           duration(data.payableOvertimeMinutes),
@@ -505,88 +408,70 @@ export async function salaryStatementDocx(
     text(
       `Range base: ${money(data.monthlyBaseSalary)} ÷ ${data.salaryDivisor} × ${data.payableDays} payable days = ${money(data.baseSalary)}`,
       {
-        spacing: { before: 140, after: 90 },
+        spacing: { before: 100, after: 60 },
       },
     ),
     text(
-      `Office weekends: ${weekendNames}. Excluded from base pay. Payable overtime uses matching Super Admin approvals, then deducts existing late and completed-workday shortages across the selected attendance records. Pending, rejected and historical unapproved requests earn no overtime credit.`,
-      { spacing: { after: 90 } },
+      `Overtime: ${duration(data.payableOvertimeMinutes)} × ${money(data.overtimeHourlyRate)} / hour = ${money(data.overtimeEarnings)}`,
+      { spacing: { after: 60 } },
+    ),
+    text(
+      `Office weekends: ${weekendNames}. Only weekends are excluded from base pay. Regular hours = scheduled time less unpaid break. New overtime requires more than 60 extra minutes after duty end and matching Super Admin approval. A 30-minute late penalty and any completed-day regular-hours shortage are deducted.`,
+      { spacing: { after: 60 } },
     ),
     text(
       `Attendance summary: ${data.summary.records} records · Worked ${duration(data.summary.workedMinutes)} · Payable overtime ${duration(data.payableOvertimeMinutes)}`,
       {
-        spacing: { after: 80 },
+        spacing: { after: 60 },
       },
+    ),
+    text(
+      `Pending overtime requests: ${pending} · Missing checkouts: ${incomplete}. Pending, rejected and outdated requests add no overtime credit.`,
+      { spacing: { after: 60 } },
     ),
   );
   if (data.payableOvertimeMinutes < 0)
     children.push(
       text(
         "Attendance deductions exceed approved overtime credit in this date range, producing a negative payable overtime balance.",
-        { spacing: { after: 100 } },
+        { spacing: { after: 60 } },
       ),
     );
   children.push(
     heading("Acknowledgment"),
     text(
       "Signing acknowledges receipt and review of this statement only. It does not record payment or approval.",
-      { keepNext: true, spacing: { after: 100 } },
+      { keepNext: true, spacing: { after: 80 } },
     ),
     signatureLine("Employee acknowledgment", "Prepared by", { bold: true }),
     signatureLine(
       "Signature ________________________",
       "Signature ________________________",
-      { before: 300 },
+      { before: 200 },
     ),
     signatureLine(
       "Date _____________________________",
       "Name _____________________________",
     ),
     signatureLine("", "Date _____________________________", { last: true }),
-    new Paragraph({ children: [new PageBreak()], spacing: { after: 0 } }),
-    text("Attendance Details", {
-      heading: HeadingLevel.HEADING_1,
-      keepNext: true,
-      spacing: { before: 0, after: 140 },
-    }),
-    text(
-      `${rangeLabel} · ${data.employee.employeeCode}`,
-      { keepNext: true },
-      true,
-    ),
-    text(
-      "Times use each attendance record's office timezone. Overnight timestamps include their local calendar date. Missing timestamps are shown as —.",
-      {
-        keepNext: true,
-        spacing: { after: 160 },
-      },
-    ),
-    table(attendanceRows, widths),
   );
-  if (!rows.length)
-    children.push(
-      text("No attendance records are available for the selected date range.", {
-        spacing: { before: 140, after: 0 },
-      }),
-    );
   const document = new Document({
     creator: brand.name,
     title: "Employee Salary Statement",
     subject: `${data.employee.employeeCode} ${data.period} ${data.from} to ${data.to}`,
-    description:
-      "Employee salary calculation with supporting attendance details",
+    description: "One-page employee salary calculation and attendance summary",
     styles: {
       default: {
         document: {
-          run: { font: "Arial", size: 22, color: brand.ink },
-          paragraph: { spacing: { line: 264 } },
+          run: { font: "Arial", size: 20, color: brand.ink },
+          paragraph: { spacing: { line: 240 } },
         },
         title: {
-          run: { font: "Arial", size: 42, bold: true, color: brand.ink },
-          paragraph: { spacing: { after: 140 } },
+          run: { font: "Arial", size: 36, bold: true, color: brand.ink },
+          paragraph: { spacing: { after: 80 } },
         },
         heading1: {
-          run: { font: "Arial", size: 25, bold: true, color: brand.ink },
+          run: { font: "Arial", size: 23, bold: true, color: brand.ink },
           paragraph: { keepNext: true },
         },
       },

@@ -10,7 +10,6 @@ export type ManagementResource =
   | "shifts"
   | "assignments"
   | "devices"
-  | "leaves"
   | "holidays"
   | "drive-costs"
   | "users"

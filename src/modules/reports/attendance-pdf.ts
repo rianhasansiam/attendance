@@ -90,6 +90,7 @@ export async function attendanceReportPdf(
       lateMinutes: row.lateMinutes,
       completedWorkedMinutes:
         row.checkInAt && row.checkOutAt ? row.workedMinutes : null,
+      requiredWorkMinutes: row.requiredWorkMinutes,
     });
   }
   const bytes = await createReportPdf({
@@ -121,7 +122,7 @@ export async function attendanceReportPdf(
       { label: t("attendance.lateReason"), width: 82 },
     ],
     rows: records.map((row) => {
-      const zone = row.shift.timezone;
+      const zone = row.shiftTimezone ?? row.shift.timezone;
       const approvalNote = row.isExcusedLate
         ? `\n${t("attendance.excusedLate")}`
         : row.lateApprovalStatus === "APPROVED"
@@ -136,6 +137,40 @@ export async function attendanceReportPdf(
       const overtimeNote = row.overtimeRequestStatus
         ? `\n${t("attendance.requestedOvertime", { duration: duration(row.requestedOvertimeMinutes!) })}\n${t("attendance.overtimeRequest", { status: t(`approval.${row.overtimeRequestStatus}`) })}${row.overtimeApprovalMatchesAttendance ? "" : `\n${t("attendance.approvalMismatch")}`}`
         : "";
+      const netOvertime = countedOvertimeMinutes({
+        approvedOvertimeMinutes: row.approvedOvertimeMinutes,
+        lateMinutes: row.lateMinutes,
+        completedWorkedMinutes:
+          row.checkInAt && row.checkOutAt ? row.workedMinutes : null,
+        requiredWorkMinutes: row.requiredWorkMinutes,
+      });
+      const workDetails = [duration(row.workedMinutes)];
+      if (row.requiredWorkMinutes != null) {
+        workDetails.push(
+          t("attendance.regularWork", {
+            worked:
+              row.regularWorkedMinutes == null
+                ? t("attendance.unknown")
+                : duration(row.regularWorkedMinutes),
+            required: duration(row.requiredWorkMinutes),
+          }),
+          t("attendance.extraWork", {
+            duration:
+              row.extraWorkedMinutes == null
+                ? t("attendance.unknown")
+                : duration(row.extraWorkedMinutes),
+          }),
+          t("attendance.workShortage", {
+            duration:
+              row.workShortageMinutes == null
+                ? t("attendance.unknown")
+                : duration(row.workShortageMinutes),
+          }),
+        );
+      }
+      const workState = row.attendanceState
+        ? `\n${t(`state.${row.attendanceState}`)}`
+        : "";
       return [
         date(row.attendanceDate),
         row.employee
@@ -144,10 +179,10 @@ export async function attendanceReportPdf(
         `${row.office.name}\n${row.shift.name}\n${zone}`,
         punch(row.checkInAt),
         punch(row.checkOutAt),
-        duration(row.workedMinutes),
-        `${duration(row.approvedOvertimeMinutes)}${overtimeNote}`,
+        workDetails.join("\n"),
+        `${duration(row.approvedOvertimeMinutes)}${overtimeNote}\n${t("attendance.netOvertime", { duration: duration(netOvertime) })}`,
         number.format(row.lateMinutes),
-        `${t(`status.${row.status}`)}${approvalNote}${row.derived ? `\n${t("attendance.scheduledDay")}` : ""}`,
+        `${t(`status.${row.status}`)}${workState}${approvalNote}${row.derived ? `\n${t("attendance.scheduledDay")}` : ""}`,
         row.lateReason || "-",
       ];
     }),

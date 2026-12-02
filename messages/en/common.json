@@ -17,7 +17,7 @@
   "duration": "{sign}{hours}h {minutes}m",
   "actualStatus": "Actual status: {status}",
   "lateApproval": "Late approval:",
-  "excusedLate": "Excused late · not counted",
+  "excusedLate": "Arrival excused · actual time retained",
   "approvalMismatch": "Approval no longer matches attendance",
   "lateStillCounted": "Approval no longer matches attendance · late still counted",
   "deleted": "deleted info",
@@ -77,6 +77,27 @@
     "NOT_REQUIRED": "not required",
     "NOT_VERIFIED": "not verified",
     "NOT_CHECKED_IN": "not checked in"
+  },
+  "attendance": {
+    "inProgress": "Workday in progress",
+    "missingCheckout": "Checkout missing",
+    "completeAtCheckout": "Hours are finalized when checkout is recorded.",
+    "scheduleUnknown": "Historical schedule unavailable",
+    "regularTarget": "Regular target: {duration}",
+    "unpaidBreak": "Unpaid break: {duration}",
+    "totalWorked": "Worked: {duration}",
+    "regularWorked": "Regular: {duration}",
+    "extraWorked": "Extra: {duration}",
+    "shortage": "Shortfall: {duration}",
+    "netPayable": "Net payable: {duration}",
+    "approvedExtra": "Approved extra: {duration}",
+    "requestedExtra": "Requested: {duration}",
+    "noRequest": "No extra-time request",
+    "awaitingReview": "Awaiting Super Admin review",
+    "actualLate": "Actual late: {minutes, number} min",
+    "reason": "View late reason",
+    "checkIn": "In",
+    "checkOut": "Out"
   },
   "errors": {
     "REQUEST_FAILED": "Unable to complete the request. Please try again.",
@@ -143,6 +164,7 @@
     "OFFICE_UNAVAILABLE": "Choose an active office.",
     "EMPLOYEE_UNAVAILABLE": "Choose an active employee.",
     "SHIFT_UNAVAILABLE": "Choose an active shift.",
+    "SHIFT_OFFICE_MISMATCH": "Choose a shift assigned to this employee’s office.",
     "OVERLAPPING_SHIFT": "This employee already has a shift during this date range.",
     "DUPLICATE_HOLIDAY": "A holiday already exists for this office and date.",
     "DAILY_EXPENSES_CONFIGURATION": "The expense workspace is not configured. Contact your administrator.",
@@ -164,7 +186,8 @@
     "VERIFICATION_UNAVAILABLE": "Verification requirements are unavailable. Please try again.",
     "OVERTIME_REASON_REQUIRED": "Provide an overtime reason before checking out.",
     "OVERTIME_ALREADY_REVIEWED": "This overtime request has already been reviewed. Refresh the list.",
-    "OVERTIME_ALREADY_REQUESTED": "This attendance already has an overtime request. Ask a super administrator to review the corrected attendance."
+    "OVERTIME_ALREADY_REQUESTED": "This attendance already has an overtime request. Ask a super administrator to review the corrected attendance.",
+    "LEAVE_REQUESTS_DISABLED": "Leave requests are no longer available. Contact your administrator about attendance adjustments."
   },
   "confirm": "Confirm",
   "validation": {

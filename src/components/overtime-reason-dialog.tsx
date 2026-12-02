@@ -2,9 +2,11 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { Clock3 } from "lucide-react";
 import type { CheckoutPreview } from "@/store/features/attendance/contracts";
 import { Modal } from "./modal";
 import { duration, ErrorNotice } from "./ui";
+import styles from "./attendance-workspace.module.css";
 
 export function OvertimeReasonDialog({
   preview,
@@ -52,27 +54,58 @@ export function OvertimeReasonDialog({
         <p className="muted" id="overtime-reason-description">
           {t("overtimeReason.description")}
         </p>
-        <dl className="stack" style={{ margin: "20px 0" }}>
+        <div className={styles.durationCard}>
           <div>
-            <dt className="muted">{t("columns.employee")}</dt>
-            <dd style={{ margin: 0 }}>{preview.employeeName}</dd>
+            <p>{t("overtimeReason.extraDuration")}</p>
+            <strong>{duration(preview.extraMinutes, locale)}</strong>
+            <small>{t("overtimeReason.approvalHint")}</small>
           </div>
-          <div>
-            <dt className="muted">{t("overtimeReason.scheduledEnd")}</dt>
-            <dd style={{ margin: 0 }}>{timestamp(preview.scheduledEndAt)}</dd>
+          <Clock3 size={24} aria-hidden="true" />
+        </div>
+        <dl className={styles.summaryGrid}>
+          <div className={styles.summaryItem}>
+            <dt>{t("columns.employee")}</dt>
+            <dd>{preview.employeeName}</dd>
           </div>
-          <div>
-            <dt className="muted">{t("overtimeReason.checkoutPreview")}</dt>
-            <dd style={{ margin: 0 }}>{timestamp(preview.serverTime)}</dd>
+          <div className={styles.summaryItem}>
+            <dt>{t("columns.timezone")}</dt>
+            <dd>{preview.timezone}</dd>
           </div>
-          <div>
-            <dt className="muted">{t("overtimeReason.extraDuration")}</dt>
-            <dd style={{ margin: 0 }}>
-              {duration(preview.extraMinutes, locale)}
-            </dd>
+          {preview.scheduledStartAt && (
+            <div className={styles.summaryItem}>
+              <dt>{t("columns.scheduledStart")}</dt>
+              <dd>{timestamp(preview.scheduledStartAt)}</dd>
+            </div>
+          )}
+          <div className={styles.summaryItem}>
+            <dt>{t("overtimeReason.scheduledEnd")}</dt>
+            <dd>{timestamp(preview.scheduledEndAt)}</dd>
           </div>
+          <div className={styles.summaryItem}>
+            <dt>{t("overtimeReason.checkoutPreview")}</dt>
+            <dd>{timestamp(preview.serverTime)}</dd>
+          </div>
+          {preview.requiredWorkMinutes !== undefined && (
+            <div className={styles.summaryItem}>
+              <dt>{t("overtimeReason.regularTarget")}</dt>
+              <dd>{duration(preview.requiredWorkMinutes, locale)}</dd>
+            </div>
+          )}
+          {preview.regularWorkedMinutes !== undefined && (
+            <div className={styles.summaryItem}>
+              <dt>{t("overtimeReason.regularWorked")}</dt>
+              <dd>{duration(preview.regularWorkedMinutes, locale)}</dd>
+            </div>
+          )}
+          {preview.unpaidBreakMinutes !== undefined && (
+            <div className={styles.summaryItem}>
+              <dt>{t("overtimeReason.unpaidBreak")}</dt>
+              <dd>{duration(preview.unpaidBreakMinutes, locale)}</dd>
+            </div>
+          )}
         </dl>
-        <p className="muted">{t("overtimeReason.previewNote")}</p>
+        <p className={styles.note}>{t("overtimeReason.eligibilityHint")}</p>
+        <p className={styles.note}>{t("overtimeReason.previewNote")}</p>
         <ErrorNotice message={invalid ? t("overtimeReason.required") : error} />
         <div className="field">
           <label htmlFor="checkout-overtime-reason">
@@ -90,6 +123,7 @@ export function OvertimeReasonDialog({
             disabled={busy}
             aria-invalid={invalid || undefined}
             aria-describedby="overtime-reason-description overtime-reason-limit"
+            placeholder={t("overtimeReason.placeholder")}
             onChange={(event) => {
               setReason(event.target.value);
               setInvalid(false);
@@ -99,18 +133,21 @@ export function OvertimeReasonDialog({
             {t("overtimeReason.characters", { count: reason.length })}
           </small>
         </div>
-        <div className="form-actions">
-          <button
-            type="button"
-            className="button secondary"
-            disabled={busy}
-            onClick={onClose}
-          >
-            {t("common.cancel")}
-          </button>
-          <button className="button" type="submit" disabled={busy}>
-            {busy ? t("common.saving") : t("overtimeReason.submit")}
-          </button>
+        <div className={styles.formFooter}>
+          <p className={styles.note}>{t("overtimeReason.cancelHint")}</p>
+          <div className={`form-actions ${styles.formActions}`}>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={onClose}
+            >
+              {t("common.cancel")}
+            </button>
+            <button className="button" type="submit" disabled={busy}>
+              {busy ? t("common.saving") : t("overtimeReason.submit")}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

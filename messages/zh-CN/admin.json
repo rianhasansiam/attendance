@@ -51,7 +51,7 @@
     "office": "办公室",
     "checkIn": "签到",
     "checkOut": "签退",
-    "overtime": "已批准加班",
+    "overtime": "净加班及审批",
     "status": "状态",
     "lateReason": "迟到原因",
     "date": "日期",
@@ -123,7 +123,10 @@
     "resource": "资源",
     "reference": "引用编号",
     "requestedOvertime": "申请加班时长",
-    "overtimeRequestStatus": "加班申请"
+    "overtimeRequestStatus": "加班申请",
+    "schedule": "排班",
+    "unpaidBreak": "无薪休息（分钟）",
+    "dateAndPunches": "日期及签到签退"
   },
   "reports": {
     "corrected": "考勤已更新，更正记录已添加到审计日志。",
@@ -148,8 +151,8 @@
     "correctionHint": "更正将记录在审计日志中，请按浏览器的本地时区输入时间。",
     "correctionReason": "更正原因",
     "saveCorrection": "保存更正",
-    "page": "第 {page, number} 页 · 时间按浏览器时区显示",
-    "overtimeNote": "统计所选日期范围内的全部 {count, plural, other {# 条匹配记录}}。仅与当前考勤一致、经超级管理员批准且至少达到 60 分钟的申请，才按完整申请时长计入加班收益。待审批、已拒绝和未经批准的历史记录不计入加班收益。“迟到（分钟）”大于 5 时仍固定扣除 30 分钟，不因额外工作或迟到审批而免除。已签退的工作日不足 8 小时 30 分钟时，仍扣除缺少的分钟数；非工作日及尚未签退的记录不产生工时不足扣减。{unknown, plural, =0 {} other { # 条历史工时结余未知；基于审批的加班收益和已知扣减仍正常计算。}}"
+    "page": "第 {page, number} 页 · 时间按各员工班次时区显示",
+    "overtimeNote": "共 {count, number} 条匹配记录。应付净加班时长 = 已批准额外工时减去迟到及工时不足扣减。实际迟到超过 5 分钟扣减 30 分钟，包括已豁免的迟到。工时不足按每个已完成工作日的正常工时目标计算。待审批、已拒绝及考勤已变更的申请不增加收益。{unknown, plural, =0 {} other { # 条历史工时余额未知。}}"
   },
   "settings": {
     "saved": "工作空间设置已保存。",
@@ -236,7 +239,9 @@
     "publicIpHint": "使用办公室路由器的公网 IPv4 或 IPv6 地址。",
     "overnightHint": "结束时间早于开始时间时，将创建跨夜班次。",
     "ongoingHint": "留空表示长期有效。",
-    "allOfficesHint": "留空表示适用于所有办公室。"
+    "allOfficesHint": "留空表示适用于所有办公室。",
+    "unpaidBreakHint": "正常工时 = 排班时长减去无薪休息。08:30–17:30 休息 30 分钟 = 8 小时 30 分钟；09:00–17:30 休息 60 分钟 = 7 小时 30 分钟。",
+    "shiftOfficeHint": "此班次使用所选办公室的时区，只能分配给该办公室的员工。"
   },
   "singular": {
     "employees": "员工",

@@ -19,7 +19,6 @@ type Domain =
   | "OvertimeRequests"
   | "Salary"
   | "Dashboard"
-  | "Leave"
   | "Devices"
   | "Reports"
   | "DriveCosts"
@@ -33,7 +32,6 @@ const list = (resource: ManagementResource): Tag => ({
 });
 const scopeDomains: Partial<Record<ManagementResource, Domain>> = {
   devices: "Devices",
-  leaves: "Leave",
   "drive-costs": "DriveCosts",
   audit: "Audit",
   events: "Attendance",
@@ -54,7 +52,7 @@ const dependencies: Partial<
   >
 > = {
   employees: {
-    lists: ["users", "assignments", "devices", "leaves", "events"],
+    lists: ["users", "assignments", "devices", "events"],
     reference: "employees",
     domains: [
       "Profile",
@@ -65,13 +63,12 @@ const dependencies: Partial<
       "Dashboard",
       "Reports",
       "Devices",
-      "Leave",
       "DriveCosts",
       "DailyExpensesTransactions",
     ],
   },
   users: {
-    lists: ["employees", "assignments", "devices", "leaves", "events"],
+    lists: ["employees", "assignments", "devices", "events"],
     reference: "employees",
     domains: [
       "Profile",
@@ -82,25 +79,17 @@ const dependencies: Partial<
       "Dashboard",
       "Reports",
       "Devices",
-      "Leave",
       "DriveCosts",
       "DailyExpensesTransactions",
     ],
   },
   departments: {
-    lists: ["employees", "assignments", "leaves", "events"],
+    lists: ["employees", "assignments", "events"],
     reference: "departments",
     domains: ["Profile", "OvertimeRequests", "Salary", "Dashboard", "Reports"],
   },
   offices: {
-    lists: [
-      "employees",
-      "networks",
-      "assignments",
-      "leaves",
-      "holidays",
-      "events",
-    ],
+    lists: ["employees", "networks", "assignments", "holidays", "events"],
     reference: "offices",
     domains: [
       "Profile",
@@ -141,7 +130,6 @@ const dependencies: Partial<
     lists: ["employees", "events"],
     domains: ["Devices", "Attendance"],
   },
-  leaves: { domains: ["Leave", "Attendance", "Dashboard", "Reports"] },
   "drive-costs": { domains: ["DriveCosts"] },
 };
 

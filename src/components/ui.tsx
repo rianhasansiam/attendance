@@ -6,6 +6,7 @@ import { Children, isValidElement, type ReactNode } from "react";
 import { AlertNotification } from "@/components/alert-notification";
 import { DELETED_INFO } from "@/lib/deleted-info";
 import { AlertCircle, ArrowUpRight, RefreshCw } from "lucide-react";
+import attendanceStyles from "./attendance-workspace.module.css";
 
 export type DataRow = Record<string, unknown>;
 export function PageHeader({
@@ -139,6 +140,14 @@ export function AttendanceStatus({ record }: { record: DataRow }) {
       }}
     >
       <Badge value={record.status} />
+      {record.attendanceState === "IN_PROGRESS" && (
+        <small className="muted">{t("attendance.inProgress")}</small>
+      )}
+      {record.attendanceState === "MISSING_CHECKOUT" && (
+        <small className={attendanceStyles.missingCheckout}>
+          {t("attendance.missingCheckout")}
+        </small>
+      )}
       {record.actualStatus != null && record.actualStatus !== record.status && (
         <small className="muted">
           {t("actualStatus", {
@@ -170,6 +179,239 @@ export function AttendanceStatus({ record }: { record: DataRow }) {
             )}
           </small>
         )}
+      {Number(record.lateMinutes) > 0 && (
+        <small className="muted">
+          {t("attendance.actualLate", { minutes: Number(record.lateMinutes) })}
+        </small>
+      )}
+      {typeof record.lateReason === "string" && record.lateReason && (
+        <details className={attendanceStyles.inlineReason}>
+          <summary>{t("attendance.reason")}</summary>
+          <p>{record.lateReason}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function AttendanceIdentity({ record }: { record: DataRow }) {
+  const t = useTranslations("common");
+  const name =
+    nested(record, "employee.user.name") ||
+    nested(record, "employee.user.email") ||
+    nested(record, "employee.employeeCode") ||
+    t("deleted");
+  const code = nested(record, "employee.employeeCode");
+  const department = nested(record, "employee.department.name");
+  const location = [nested(record, "office.name"), nested(record, "shift.name")]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className={attendanceStyles.identity}>
+      <strong title={String(name)}>{String(name)}</strong>
+      {code != null && <small title={String(code)}>{String(code)}</small>}
+      {location ? (
+        <small title={location}>{location}</small>
+      ) : department != null ? (
+        <small title={String(department)}>{String(department)}</small>
+      ) : null}
+    </div>
+  );
+}
+
+function attendanceTimezone(record: DataRow) {
+  const value =
+    record.timezone ||
+    record.shiftTimezone ||
+    nested(record, "shift.timezone") ||
+    nested(record, "office.timezone");
+  return typeof value === "string" ? value : undefined;
+}
+
+function attendanceMinutes(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function AttendancePunch({
+  value,
+  record,
+}: {
+  value: unknown;
+  record: DataRow;
+}) {
+  const locale = useLocale();
+  const timezone = attendanceTimezone(record);
+  if (!value) return <>—</>;
+  let nextDate: string | undefined;
+  if (record.attendanceDate) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone || "Asia/Dhaka",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(String(value)));
+    const part = (name: string) =>
+      parts.find((entry) => entry.type === name)?.value;
+    const localDate = `${part("year")}-${part("month")}-${part("day")}`;
+    if (localDate !== String(record.attendanceDate).slice(0, 10))
+      nextDate = localDate;
+  }
+  return (
+    <span className={attendanceStyles.punch}>
+      {time(value, timezone, locale)}
+      {nextDate && <small>{date(`${nextDate}T00:00:00Z`, locale)}</small>}
+    </span>
+  );
+}
+
+export function AttendancePunches({ record }: { record: DataRow }) {
+  const t = useTranslations("common");
+  const locale = useLocale();
+  return (
+    <div className={attendanceStyles.detailCell}>
+      <strong>{date(record.attendanceDate, locale)}</strong>
+      <div className={attendanceStyles.punchRow}>
+        <small>{t("attendance.checkIn")}</small>
+        <AttendancePunch value={record.checkInAt} record={record} />
+      </div>
+      <div className={attendanceStyles.punchRow}>
+        <small>{t("attendance.checkOut")}</small>
+        <AttendancePunch value={record.checkOutAt} record={record} />
+      </div>
+    </div>
+  );
+}
+
+export function AttendanceSchedule({ record }: { record: DataRow }) {
+  const t = useTranslations("common");
+  const locale = useLocale();
+  const timezone = attendanceTimezone(record);
+  const required = attendanceMinutes(record.requiredWorkMinutes);
+  const unpaidBreak = attendanceMinutes(record.unpaidBreakMinutes);
+  return (
+    <div className={attendanceStyles.detailCell}>
+      {record.scheduledStartAt || record.scheduledEndAt ? (
+        <strong>
+          {time(record.scheduledStartAt, timezone, locale)} –{" "}
+          {time(record.scheduledEndAt, timezone, locale)}
+        </strong>
+      ) : (
+        <span className="muted">{t("attendance.scheduleUnknown")}</span>
+      )}
+      {required !== null && (
+        <small>
+          {t("attendance.regularTarget", {
+            duration: duration(required, locale),
+          })}
+        </small>
+      )}
+      {unpaidBreak !== null && (
+        <small>
+          {t("attendance.unpaidBreak", {
+            duration: duration(unpaidBreak, locale),
+          })}
+        </small>
+      )}
+      {timezone && <small>{timezone}</small>}
+    </div>
+  );
+}
+
+export function AttendanceHours({ record }: { record: DataRow }) {
+  const t = useTranslations("common");
+  const locale = useLocale();
+  if (record.checkInAt && !record.checkOutAt)
+    return (
+      <div className={attendanceStyles.detailCell}>
+        <strong>
+          {t(
+            record.attendanceState === "MISSING_CHECKOUT"
+              ? "attendance.missingCheckout"
+              : "attendance.inProgress",
+          )}
+        </strong>
+        <small>{t("attendance.completeAtCheckout")}</small>
+      </div>
+    );
+  const regular = attendanceMinutes(record.regularWorkedMinutes);
+  const extra = attendanceMinutes(record.extraWorkedMinutes);
+  const shortage = attendanceMinutes(record.workShortageMinutes);
+  return (
+    <div className={attendanceStyles.detailCell}>
+      <strong>
+        {t("attendance.totalWorked", {
+          duration: duration(record.workedMinutes, locale),
+        })}
+      </strong>
+      {regular !== null && (
+        <small>
+          {t("attendance.regularWorked", {
+            duration: duration(regular, locale),
+          })}
+        </small>
+      )}
+      {extra !== null && (
+        <small>
+          {t("attendance.extraWorked", {
+            duration: duration(extra, locale),
+          })}
+        </small>
+      )}
+      {shortage !== null && shortage > 0 && (
+        <small className={attendanceStyles.missingCheckout}>
+          {t("attendance.shortage", {
+            duration: duration(shortage, locale),
+          })}
+        </small>
+      )}
+    </div>
+  );
+}
+
+export function AttendanceOvertime({ record }: { record: DataRow }) {
+  const t = useTranslations("common");
+  const locale = useLocale();
+  const net = attendanceMinutes(record.payableOvertimeMinutes);
+  const approved = attendanceMinutes(record.approvedOvertimeMinutes) ?? 0;
+  const requested = attendanceMinutes(record.requestedOvertimeMinutes);
+  const status = record.overtimeRequestStatus;
+  const mismatched =
+    status != null && record.overtimeApprovalMatchesAttendance === false;
+  return (
+    <div className={attendanceStyles.detailCell}>
+      <strong
+        className={
+          net !== null && net < 0 ? attendanceStyles.negative : undefined
+        }
+      >
+        {t("attendance.netPayable", {
+          duration: net === null ? "—" : duration(net, locale),
+        })}
+      </strong>
+      <small>
+        {t("attendance.approvedExtra", {
+          duration: duration(approved, locale),
+        })}
+      </small>
+      {status == null ? (
+        <small>{t("attendance.noRequest")}</small>
+      ) : (
+        <>
+          {requested !== null && (
+            <small>
+              {t("attendance.requestedExtra", {
+                duration: duration(requested, locale),
+              })}
+            </small>
+          )}
+          <Badge value={status} />
+          {mismatched ? (
+            <small>{t("approvalMismatch")}</small>
+          ) : status === "PENDING" ? (
+            <small>{t("attendance.awaitingReview")}</small>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -234,17 +476,25 @@ export function Table({
   columns,
   actions,
   dateGroupKey,
+  compactCards = false,
 }: {
   rows: DataRow[];
   columns: {
     key: string;
     label: string;
     render?: (value: unknown, row: DataRow) => ReactNode;
+    cardOrder?: number;
+    cardSpan?: 2;
     format?:
       | "date"
       | "time"
       | "badge"
       | "attendance-status"
+      | "attendance-schedule"
+      | "attendance-hours"
+      | "attendance-overtime"
+      | "attendance-identity"
+      | "attendance-punches"
       | "duration"
       | "nullable-duration"
       | "overtime-duration"
@@ -252,6 +502,7 @@ export function Table({
   }[];
   actions?: (row: DataRow) => ReactNode;
   dateGroupKey?: string;
+  compactCards?: boolean;
 }) {
   const locale = useLocale();
   const t = useTranslations("common");
@@ -267,14 +518,20 @@ export function Table({
       })
     : [];
   return (
-    <div className="table-scroll">
+    <div
+      className={`table-scroll ${compactCards ? attendanceStyles.compactCards : ""}`}
+    >
       <table>
         <thead>
           <tr>
             {columns.map((column) => (
               <th key={column.key}>{column.label}</th>
             ))}
-            {actions && <th className="align-right">{t("actions")}</th>}
+            {actions && (
+              <th className="align-right" data-actions="true">
+                {t("actions")}
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -295,13 +552,30 @@ export function Table({
                   ? DELETED_INFO
                   : nested(row, column.key);
                 return (
-                  <td key={column.key}>
+                  <td
+                    key={column.key}
+                    data-label={column.label}
+                    data-span={column.cardSpan}
+                    style={
+                      compactCards ? { order: column.cardOrder } : undefined
+                    }
+                  >
                     {missingIdentity ? (
                       t("deleted")
                     ) : column.render ? (
                       column.render(value, row)
                     ) : column.format === "attendance-status" ? (
                       <AttendanceStatus record={row} />
+                    ) : column.format === "attendance-schedule" ? (
+                      <AttendanceSchedule record={row} />
+                    ) : column.format === "attendance-hours" ? (
+                      <AttendanceHours record={row} />
+                    ) : column.format === "attendance-overtime" ? (
+                      <AttendanceOvertime record={row} />
+                    ) : column.format === "attendance-identity" ? (
+                      <AttendanceIdentity record={row} />
+                    ) : column.format === "attendance-punches" ? (
+                      <AttendancePunches record={row} />
                     ) : column.key === "overtimeRequestStatus" ? (
                       value == null ? (
                         "—"
@@ -323,7 +597,7 @@ export function Table({
                     ) : column.format === "date" ? (
                       date(value, locale)
                     ) : column.format === "time" ? (
-                      time(value, undefined, locale)
+                      <AttendancePunch value={value} record={row} />
                     ) : column.format === "overtime-duration" ? (
                       value == null ? (
                         "—"
@@ -359,7 +633,11 @@ export function Table({
                   </td>
                 );
               })}
-              {actions && <td className="align-right">{actions(row)}</td>}
+              {actions && (
+                <td className="align-right" data-actions="true">
+                  {actions(row)}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

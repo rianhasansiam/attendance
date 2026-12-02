@@ -46,6 +46,9 @@ const reviewSelect = {
   scheduledEndAt: true,
   checkOutAt: true,
   requestedMinutes: true,
+  ruleVersion: true,
+  requiredWorkMinutes: true,
+  unpaidBreakMinutes: true,
   reason: true,
   createdAt: true,
   updatedAt: true,
@@ -58,7 +61,14 @@ const reviewSelect = {
       attendanceDate: true,
       checkInAt: true,
       checkOutAt: true,
+      workedMinutes: true,
+      lateMinutes: true,
       scheduledEndAt: true,
+      scheduledStartAt: true,
+      ruleVersion: true,
+      requiredWorkMinutes: true,
+      unpaidBreakMinutes: true,
+      shiftTimezone: true,
       employee: {
         select: {
           id: true,
@@ -79,6 +89,14 @@ type ReviewRecord = Prisma.OvertimeRequestGetPayload<{
 function requestDTO(request: ReviewRecord) {
   return {
     ...request,
+    attendance: {
+      ...request.attendance,
+      shift: {
+        ...request.attendance.shift,
+        timezone:
+          request.attendance.shiftTimezone ?? request.attendance.shift.timezone,
+      },
+    },
     matchesAttendance: overtimeRequestMatchesAttendance(
       request.attendance,
       request,

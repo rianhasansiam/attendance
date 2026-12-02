@@ -32,6 +32,7 @@ import {
   Refresh,
   Table,
 } from "./ui";
+import styles from "./attendance-workspace.module.css";
 
 function DepartmentFilter({
   value,
@@ -400,55 +401,46 @@ export function OvertimeRequestsWorkspace() {
           data && (
             <>
               <Table
+                compactCards
                 rows={data.items.map((request) => ({
                   ...request,
-                  employeeName:
-                    request.attendance.employee?.user.name ||
-                    request.attendance.employee?.user.email ||
-                    t("common.deleted"),
-                  scheduledEnd: timestamp(
-                    request.scheduledEndAt,
-                    request.attendance.shift.timezone,
-                  ),
-                  checkoutTime: timestamp(
-                    request.checkOutAt,
-                    request.attendance.shift.timezone,
-                  ),
+                  employee: request.attendance.employee,
+                  approvedExtraMinutes:
+                    request.status === "APPROVED" && request.matchesAttendance
+                      ? request.requestedMinutes
+                      : 0,
                 }))}
                 columns={[
-                  { key: "employeeName", label: t("columns.employee") },
                   {
-                    key: "attendance.employee.employeeCode",
-                    label: t("columns.employeeId"),
-                  },
-                  {
-                    key: "attendance.employee.department.name",
-                    label: t("overtimeRequests.department"),
+                    key: "employee",
+                    label: t("columns.employee"),
+                    format: "attendance-identity",
+                    cardOrder: 0,
+                    cardSpan: 2,
                   },
                   {
                     key: "attendance.attendanceDate",
                     label: t("columns.date"),
                     format: "date",
+                    cardOrder: 4,
                   },
-                  {
-                    key: "scheduledEnd",
-                    label: t("overtimeReason.scheduledEnd"),
-                  },
-                  { key: "checkoutTime", label: t("columns.checkOut") },
                   {
                     key: "requestedMinutes",
                     label: t("columns.requestedOvertime"),
                     format: "duration",
+                    cardOrder: 1,
                   },
                   {
-                    key: "reason",
-                    label: t("overtimeReason.reason"),
-                    format: "text",
+                    key: "approvedExtraMinutes",
+                    label: t("overtimeRequests.approvedExtra"),
+                    format: "overtime-duration",
+                    cardOrder: 2,
                   },
                   {
                     key: "status",
                     label: t("columns.status"),
                     format: "badge",
+                    cardOrder: 3,
                   },
                 ]}
                 actions={(row) => (
@@ -490,25 +482,88 @@ export function OvertimeRequestsWorkspace() {
         >
           <ErrorNotice message={actionError} />
           <div className="stack">
-            <p>
-              <strong>
-                {reviewing.attendance.employee?.user.name ||
-                  reviewing.attendance.employee?.user.email ||
-                  t("common.deleted")}
-              </strong>{" "}
-              · {date(reviewing.attendance.attendanceDate, locale)}
-            </p>
-            <Badge value={reviewing.status} />
-            <p className="muted">
-              {t("overtimeRequests.details", {
-                scheduled: timestamp(reviewing.scheduledEndAt, timezone),
-                checkout: timestamp(reviewing.checkOutAt, timezone),
-                duration: duration(reviewing.requestedMinutes, locale),
-              })}
-            </p>
-            <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-              {reviewing.reason}
-            </p>
+            <div className={styles.reviewHeader}>
+              <div>
+                <p>
+                  <strong>
+                    {reviewing.attendance.employee?.user.name ||
+                      reviewing.attendance.employee?.user.email ||
+                      t("common.deleted")}
+                  </strong>
+                </p>
+                <p className={styles.note}>
+                  {reviewing.attendance.employee?.employeeCode} ·{" "}
+                  {date(reviewing.attendance.attendanceDate, locale)}
+                </p>
+              </div>
+              <Badge value={reviewing.status} />
+            </div>
+            <dl className={styles.summaryGrid}>
+              <div className={styles.summaryItem}>
+                <dt>{t("columns.checkIn")}</dt>
+                <dd>{timestamp(reviewing.checkInAt, timezone)}</dd>
+              </div>
+              <div className={styles.summaryItem}>
+                <dt>{t("columns.checkOut")}</dt>
+                <dd>{timestamp(reviewing.checkOutAt, timezone)}</dd>
+              </div>
+              <div className={styles.summaryItem}>
+                <dt>{t("overtimeReason.scheduledEnd")}</dt>
+                <dd>{timestamp(reviewing.scheduledEndAt, timezone)}</dd>
+              </div>
+              <div className={styles.summaryItem}>
+                <dt>{t("columns.timezone")}</dt>
+                <dd>{timezone}</dd>
+              </div>
+              {(reviewing.requiredWorkMinutes ??
+                reviewing.attendance.requiredWorkMinutes) != null && (
+                <div className={styles.summaryItem}>
+                  <dt>{t("overtimeRequests.regularTarget")}</dt>
+                  <dd>
+                    {duration(
+                      reviewing.requiredWorkMinutes ??
+                        reviewing.attendance.requiredWorkMinutes,
+                      locale,
+                    )}
+                  </dd>
+                </div>
+              )}
+              {reviewing.attendance.workedMinutes !== undefined && (
+                <div className={styles.summaryItem}>
+                  <dt>{t("overtimeRequests.worked")}</dt>
+                  <dd>
+                    {duration(reviewing.attendance.workedMinutes, locale)}
+                  </dd>
+                </div>
+              )}
+              <div className={styles.summaryItem}>
+                <dt>{t("columns.requestedOvertime")}</dt>
+                <dd>{duration(reviewing.requestedMinutes, locale)}</dd>
+              </div>
+              <div className={styles.summaryItem}>
+                <dt>{t("overtimeRequests.approvedExtra")}</dt>
+                <dd>
+                  {duration(
+                    reviewing.status === "APPROVED" &&
+                      reviewing.matchesAttendance
+                      ? reviewing.requestedMinutes
+                      : 0,
+                    locale,
+                  )}
+                </dd>
+              </div>
+            </dl>
+            <p className={styles.note}>{t("overtimeRequests.payableHint")}</p>
+            {reviewing.ruleVersion !== undefined &&
+              reviewing.ruleVersion < 2 && (
+                <p className={styles.note}>
+                  {t("overtimeRequests.legacyPolicy")}
+                </p>
+              )}
+            <div className={styles.reasonPanel}>
+              <h3>{t("overtimeReason.reason")}</h3>
+              <p>{reviewing.reason || t("overtimeRequests.noReason")}</p>
+            </div>
             {!reviewing.matchesAttendance && (
               <Notice>{t("overtimeRequests.attendanceChanged")}</Notice>
             )}

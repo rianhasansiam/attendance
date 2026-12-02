@@ -6,13 +6,8 @@ export const notificationsApi = baseApi.injectEndpoints({
     sidebarNotifications: build.query<SidebarNotificationCounts, void>({
       query: () => "/api/notifications",
       // Existing mutations already invalidate these domains after a decision,
-      // leave submission/cancellation, task change, or account update.
-      providesTags: [
-        "LateApprovals",
-        "OvertimeRequests",
-        "Leave",
-        "OfficeWork",
-      ],
+      // task change, or account update.
+      providesTags: ["LateApprovals", "OvertimeRequests", "OfficeWork"],
     }),
   }),
 });

@@ -28,20 +28,11 @@ export async function getSidebarNotificationCounts(
       "/admin/late-approvals",
       db.lateApprovalRequest.count({ where: { status: "PENDING" } }),
     );
-    count("/admin/leaves", db.leave.count({ where: { status: "PENDING" } }));
   }
   if (actor.role === "SUPER_ADMIN") {
     count(
       "/admin/overtime-requests",
       db.overtimeRequest.count({ where: { status: "PENDING" } }),
-    );
-  }
-  if (actor.employee) {
-    count(
-      "/employee/leaves",
-      db.leave.count({
-        where: { employeeId: actor.employee.id, status: "PENDING" },
-      }),
     );
   }
   if (canAccessOfficeWork(actor.role)) {

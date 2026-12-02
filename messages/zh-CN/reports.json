@@ -28,7 +28,7 @@
     "officeShiftTimezone": "办公室 / 班次 / 时区",
     "checkIn": "签到",
     "checkOut": "签退",
-    "worked": "工作时长",
+    "worked": "工作 / 正常 / 额外",
     "overtime": "已批准加班 / 申请",
     "actualLate": "实际迟到（分钟）",
     "status": "状态",
@@ -38,11 +38,15 @@
     "approvalMismatch": "审批已与考勤记录不符",
     "unknown": "未知",
     "scheduledDay": "排班日期",
-    "footer": "时间按每条记录的班次时区显示。加班须在计划下班后实际工作满 60 分钟，并获超级管理员批准且审批与当前考勤一致，才按完整申请时长计入收益。待审批、已拒绝、考勤不符及未经批准的历史申请均不计入收益。“实际迟到（分钟）”大于 5 时仍固定扣除 30 分钟，不因额外工作或迟到审批而免除。已签退的工作日不足 8 小时 30 分钟时，仍扣除缺少的工作分钟数。非工作日及尚未签退的记录不产生工时不足扣减。",
-    "unknownOvertime": "{count, number} 条历史工时结余未知；基于审批的加班收益和已知考勤扣减仍正常计算。",
+    "footer": "时间按每条记录保存的班次时区显示。新考勤从在岗时长中扣除保存的无薪休息时长。须先完成正常工作且已到计划下班时间，才开始计算额外工作。额外工作超过 60 个完整分钟时须填写原因，并经超级管理员批准且与当前考勤一致，才计入完整合格时长。待审批、已拒绝、考勤不符及未经批准的历史申请均不计入收益。实际迟到超过 5 分钟仍扣除 30 分钟，包括迟到已获批准的情况。已签退日期按签到时保存的正常工作目标扣除不足分钟；没有保存目标的历史记录仍使用 8 小时 30 分钟。尚未签退及非工作日没有工时不足扣减。净结余可能为负。",
+    "unknownOvertime": "{count, number} 条历史工时结余未知；净总时长仍计入与当前考勤一致且已批准的加班及已知考勤扣减。",
     "deleted": "已删除的信息",
     "requestedOvertime": "申请：{duration}",
-    "overtimeRequest": "加班：{status}"
+    "overtimeRequest": "加班：{status}",
+    "regularWork": "正常：{worked} / {required}",
+    "extraWork": "额外：{duration}",
+    "workShortage": "不足：{duration}",
+    "netOvertime": "净应付：{duration}"
   },
   "status": {
     "PRESENT": "出勤",
@@ -57,5 +61,12 @@
     "PENDING": "待审批",
     "APPROVED": "已批准",
     "REJECTED": "已拒绝"
+  },
+  "state": {
+    "NOT_CHECKED_IN": "尚未签到",
+    "IN_PROGRESS": "进行中",
+    "MISSING_CHECKOUT": "缺少签退",
+    "COMPLETE": "已完成",
+    "NON_WORKING": "非工作日"
   }
 }

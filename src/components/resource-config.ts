@@ -269,6 +269,7 @@ export function getResourceConfigs(
       description: t("resources.shiftsDescription"),
       fields: [
         name,
+        { ...office, hint: t("fields.shiftOfficeHint") },
         timezone,
         {
           name: "startTime",
@@ -282,6 +283,16 @@ export function getResourceConfigs(
           type: "time",
           required: true,
           hint: t("fields.overnightHint"),
+        },
+        {
+          name: "unpaidBreakMinutes",
+          label: t("labels.unpaidBreak"),
+          type: "number",
+          default: 30,
+          min: 0,
+          max: 1439,
+          required: true,
+          hint: t("fields.unpaidBreakHint"),
         },
         {
           name: "graceMinutes",
@@ -305,8 +316,10 @@ export function getResourceConfigs(
       ],
       columns: [
         { key: "name", label: t("labels.shift") },
+        { key: "office.name", label: t("labels.office") },
         { key: "startTime", label: t("labels.start") },
         { key: "endTime", label: t("labels.end") },
+        { key: "unpaidBreakMinutes", label: t("labels.unpaidBreak") },
         { key: "timezone", label: t("labels.timezone") },
         { key: "graceMinutes", label: t("labels.grace") },
         { key: "active", label: t("labels.active") },
@@ -417,21 +430,6 @@ export function getResourceConfigs(
         { key: "approved", label: t("labels.approved") },
         { key: "createdAt", label: t("labels.registered"), format: "date" },
         { key: "revokedAt", label: t("labels.revoked"), format: "date" },
-      ],
-      noCreate: true,
-      noDelete: true,
-    },
-    leaves: {
-      title: t("labels.leaveRequests"),
-      singular: t("singular.leaves"),
-      description: t("resources.leavesDescription"),
-      fields: [],
-      columns: [
-        { key: "employee.user.name", label: t("labels.employee") },
-        { key: "startDate", label: t("labels.from"), format: "date" },
-        { key: "endDate", label: t("labels.to"), format: "date" },
-        { key: "reason", label: t("labels.reason") },
-        { key: "status", label: t("labels.status"), format: "badge" },
       ],
       noCreate: true,
       noDelete: true,

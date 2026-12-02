@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { DomainError } from "@/lib/errors";
+import { leaveRequestsDisabled } from "@/modules/leave/disabled";
 import { authorizeRole } from "@/modules/auth/authorization";
 import { driveCostWhere } from "@/modules/drive-costs/filters";
 import { auditDisplaySnapshot } from "@/modules/audit/display";
@@ -29,7 +30,6 @@ import {
   deleteUser,
   deviceSelect,
   managedUserSelect,
-  reviewLeave,
   saveSetting,
   updateDevice,
   updateUser,
@@ -39,7 +39,6 @@ import {
   driveCostFilterSchema,
   employeeSchema,
   employeeUpdateSchema,
-  leaveReviewSchema,
   userSchema,
   userUpdateSchema,
 } from "./validation";
@@ -70,6 +69,7 @@ function authorizeResource(actor: Actor, resource: Resource) {
         ? "MANAGE_DRIVER"
         : "ADMIN",
   );
+  if (resource === "leaves") leaveRequestsDisabled();
 }
 
 function displayRecord(resource: Resource, value: unknown) {
@@ -211,6 +211,7 @@ export async function listRecords(
       result = await Promise.all([
         db.shift.findMany({
           where: named,
+          include: { office: { select: { id: true, name: true } } },
           orderBy: [{ name: "asc" }, { id: "asc" }],
           ...window,
         }),
@@ -243,19 +244,8 @@ export async function listRecords(
       ]);
       break;
     }
-    case "leaves": {
-      const where = q ? { employee: employeeName(q) } : {};
-      result = await Promise.all([
-        db.leave.findMany({
-          where,
-          include: { employee: { include: employeeInclude } },
-          orderBy: [{ status: "asc" }, { createdAt: "desc" }, { id: "desc" }],
-          ...window,
-        }),
-        db.leave.count({ where }),
-      ]);
-      break;
-    }
+    case "leaves":
+      return leaveRequestsDisabled();
     case "holidays":
       result = await Promise.all([
         db.holiday.findMany({
@@ -409,11 +399,7 @@ export async function getRecord(actor: Actor, resource: Resource, id: string) {
       });
       break;
     case "leaves":
-      record = await db.leave.findUnique({
-        where: { id },
-        include: { employee: { include: employeeInclude } },
-      });
-      break;
+      return leaveRequestsDisabled();
     case "holidays":
       record = await db.holiday.findUnique({
         where: { id },
@@ -522,7 +508,7 @@ export async function updateRecord(
     case "devices":
       return updateDevice(actor, id, deviceUpdateSchema.parse(body));
     case "leaves":
-      return reviewLeave(actor, id, leaveReviewSchema.parse(body));
+      return leaveRequestsDisabled();
     case "users":
       return updateUser(actor, id, userUpdateSchema.parse(body));
     case "settings":

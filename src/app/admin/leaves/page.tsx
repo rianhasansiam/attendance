@@ -1,4 +1,4 @@
-import { AdminResource } from "@/components/resource-workspace";
+import { redirect } from "next/navigation";
 export default function Page() {
-  return <AdminResource resource="leaves" />;
+  redirect("/admin/attendance");
 }

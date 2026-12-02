@@ -28,7 +28,7 @@
     "officeShiftTimezone": "Office / Shift / Timezone",
     "checkIn": "Check in",
     "checkOut": "Check out",
-    "worked": "Worked",
+    "worked": "Worked / regular / extra",
     "overtime": "Approved overtime / request",
     "actualLate": "Actual late (min)",
     "status": "Status",
@@ -38,11 +38,15 @@
     "approvalMismatch": "Approval no longer matches attendance",
     "unknown": "Unknown",
     "scheduledDay": "Scheduled day",
-    "footer": "Times use each row’s shift timezone. Overtime requires at least 60 completed minutes after scheduled duty end and matching Super Admin approval; the full requested duration is credited. Pending, rejected, stale and historical unapproved requests earn zero credit. Actual late (min) greater than 5 still deducts a fixed 30 minutes, regardless of extra work or late approval. Completed workdays below 8h 30m also deduct the missing worked minutes. Open attendance and nonworking days have no shortage deduction.",
-    "unknownOvertime": "{count, plural, one {# historical work-hour balance is unknown} other {# historical work-hour balances are unknown}}; approval-based credit and known attendance deductions are included normally.",
+    "footer": "Times use each record’s captured shift timezone. New attendance subtracts its captured unpaid break from elapsed work. Overtime can begin only after required regular work is complete and scheduled duty has ended. More than 60 completed extra minutes require a reason and matching Super Admin approval; the full eligible duration is credited. Pending, rejected, stale and historical unapproved requests earn zero credit. Actual lateness above five minutes deducts 30 minutes, even when excused. Completed days deduct shortage below their captured required regular work; historical days without a captured target use 8h 30m. Open and nonworking days have no shortage deduction. The net balance may be negative.",
+    "unknownOvertime": "{count, plural, one {# historical work-hour balance is unknown} other {# historical work-hour balances are unknown}}; matching approved overtime and known attendance deductions are included in the net total.",
     "deleted": "Deleted Info",
     "requestedOvertime": "Requested: {duration}",
-    "overtimeRequest": "Overtime: {status}"
+    "overtimeRequest": "Overtime: {status}",
+    "regularWork": "Regular: {worked} / {required}",
+    "extraWork": "Extra: {duration}",
+    "workShortage": "Shortage: {duration}",
+    "netOvertime": "Net payable: {duration}"
   },
   "status": {
     "PRESENT": "PRESENT",
@@ -57,5 +61,12 @@
     "PENDING": "pending",
     "APPROVED": "approved",
     "REJECTED": "rejected"
+  },
+  "state": {
+    "NOT_CHECKED_IN": "Not checked in",
+    "IN_PROGRESS": "In progress",
+    "MISSING_CHECKOUT": "Missing checkout",
+    "COMPLETE": "Complete",
+    "NON_WORKING": "Non-working day"
   }
 }

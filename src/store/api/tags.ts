@@ -5,7 +5,6 @@ export const tagTypes = [
   "LateApprovals",
   "OvertimeRequests",
   "Dashboard",
-  "Leave",
   "Devices",
   "Reports",
   "DriveCosts",

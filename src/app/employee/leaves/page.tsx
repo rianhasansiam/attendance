@@ -1,4 +1,4 @@
-import { EmployeeLeaves } from "@/components/employee-workspace";
+import { redirect } from "next/navigation";
 export default function Page() {
-  return <EmployeeLeaves />;
+  redirect("/employee/dashboard");
 }

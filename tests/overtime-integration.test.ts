@@ -56,7 +56,7 @@ async function fixture(
   const key = randomUUID();
   const now = new Date();
   const scheduledEndAt = new Date(now.getTime() - extraMinutes * 60_000);
-  const checkInAt = new Date(scheduledEndAt.getTime() - 510 * 60_000);
+  const checkInAt = new Date(scheduledEndAt.getTime() - 540 * 60_000);
   const day = checkInAt.toISOString().slice(0, 10);
   const office = await db.office.create({
     data: {
@@ -96,7 +96,9 @@ async function fixture(
     data: {
       name: `Overtime shift ${key}`,
       startTime: "08:30",
-      endTime: "17:00",
+      endTime: "17:30",
+      unpaidBreakMinutes: 30,
+      officeId: office.id,
       timezone: "UTC",
     },
   });
@@ -122,6 +124,11 @@ async function fixture(
       attendanceDate: new Date(`${day}T00:00:00Z`),
       scheduledStartAt: checkInAt,
       scheduledEndAt,
+      ruleVersion: 2,
+      requiredWorkMinutes: 510,
+      unpaidBreakMinutes: 30,
+      halfDayThresholdMinutes: 240,
+      shiftTimezone: "UTC",
       checkInAt,
       status: "PRESENT",
     },
@@ -231,33 +238,140 @@ integration(
   },
 );
 
-integration("normal checkout below 60 does not create a request", async () => {
-  const f = await fixture(59);
-  assert.equal((await previewCheckout(f.actor)).eligible, false);
-  const result = await recordAttendance(
-    f.actor,
-    "CHECK_OUT",
-    { attendanceId: f.attendance.id },
-    headers,
-  );
-  assert.equal(result.approvedOvertimeMinutes, 0);
-  assert.equal(result.overtimeRequestStatus, null);
-  assert.equal(
-    await db.overtimeRequest.count({
-      where: { attendanceId: f.attendance.id },
-    }),
-    0,
-  );
-});
+integration(
+  "normal checkout at exactly 60 extra minutes does not create a request",
+  async () => {
+    const f = await fixture(60);
+    assert.equal((await previewCheckout(f.actor)).eligible, false);
+    const result = await recordAttendance(
+      f.actor,
+      "CHECK_OUT",
+      { attendanceId: f.attendance.id },
+      headers,
+    );
+    assert.equal(result.approvedOvertimeMinutes, 0);
+    assert.equal(result.overtimeRequestStatus, null);
+    assert.equal(
+      await db.overtimeRequest.count({
+        where: { attendanceId: f.attendance.id },
+      }),
+      0,
+    );
+  },
+);
+
+integration(
+  "check-in captures the assigned office schedule, break, threshold, and timezone",
+  async () => {
+    const f = await fixture();
+    await db.attendance.delete({ where: { id: f.attendance.id } });
+    const result = await recordAttendance(f.actor, "CHECK_IN", {}, headers);
+    const saved = await db.attendance.findUniqueOrThrow({
+      where: { id: result.id },
+    });
+    assert.equal(saved.ruleVersion, 2);
+    assert.equal(saved.requiredWorkMinutes, 510);
+    assert.equal(saved.unpaidBreakMinutes, 30);
+    assert.equal(saved.halfDayThresholdMinutes, 240);
+    assert.equal(saved.shiftTimezone, "UTC");
+    assert.equal(
+      saved.scheduledEndAt!.getTime() - saved.scheduledStartAt!.getTime(),
+      540 * 60_000,
+    );
+  },
+);
+
+integration(
+  "an employee cannot check in under another office's shift",
+  async () => {
+    const f = await fixture();
+    await db.attendance.delete({ where: { id: f.attendance.id } });
+    const other = await db.office.create({
+      data: {
+        name: `Other office ${randomUUID()}`,
+        address: "Disposable test fixture",
+        latitude: 0,
+        longitude: 0,
+      },
+    });
+    await db.shift.update({
+      where: { id: f.attendance.shiftId },
+      data: { officeId: other.id },
+    });
+    await assert.rejects(
+      recordAttendance(f.actor, "CHECK_IN", {}, headers),
+      (error: unknown) =>
+        error instanceof DomainError && error.code === "SHIFT_OFFICE_MISMATCH",
+    );
+    assert.equal(
+      await db.attendance.count({ where: { employeeId: f.actor.employee.id } }),
+      0,
+    );
+  },
+);
+
+integration(
+  "preview and final checkout reject attendance open for more than 48 hours",
+  async () => {
+    const f = await fixture();
+    await db.attendance.update({
+      where: { id: f.attendance.id },
+      data: { checkInAt: new Date(Date.now() - (48 * 60 + 1) * 60_000) },
+    });
+    for (const action of [() => previewCheckout(f.actor), () => complete(f)]) {
+      await assert.rejects(
+        action(),
+        (error: unknown) =>
+          error instanceof DomainError &&
+          error.code === "INVALID_ATTENDANCE_TIME",
+      );
+    }
+    assert.equal(
+      (
+        await db.attendance.findUniqueOrThrow({
+          where: { id: f.attendance.id },
+        })
+      ).checkOutAt,
+      null,
+    );
+  },
+);
+
+integration(
+  "the database rejects a captured target inconsistent with its saved schedule",
+  async () => {
+    const f = await fixture();
+    await assert.rejects(
+      db.attendance.update({
+        where: { id: f.attendance.id },
+        data: { requiredWorkMinutes: 509 },
+      }),
+    );
+    assert.equal(
+      (
+        await db.attendance.findUniqueOrThrow({
+          where: { id: f.attendance.id },
+        })
+      ).requiredWorkMinutes,
+      510,
+    );
+  },
+);
 
 integration(
   "server catches threshold crossing after a below-threshold preview",
   async () => {
     const f = await fixture(59);
     assert.equal((await previewCheckout(f.actor)).eligible, false);
+    const capturedEnd = new Date(Date.now() - 61 * 60_000);
+    const capturedStart = new Date(capturedEnd.getTime() - 540 * 60_000);
     await db.attendance.update({
       where: { id: f.attendance.id },
-      data: { scheduledEndAt: new Date(Date.now() - 60 * 60_000) },
+      data: {
+        scheduledEndAt: capturedEnd,
+        scheduledStartAt: capturedStart,
+        checkInAt: capturedStart,
+      },
     });
     await assert.rejects(
       recordAttendance(
@@ -443,7 +557,7 @@ integration(
     const f = await fixture();
     await db.shift.update({
       where: { id: f.attendance.shiftId },
-      data: { startTime: "22:00", endTime: "06:00" },
+      data: { startTime: "22:00", endTime: "06:00", unpaidBreakMinutes: 60 },
     });
     const result = await complete(f);
     assert.equal(result.requestedOvertimeMinutes, 75);
@@ -454,6 +568,9 @@ integration(
       request.scheduledEndAt.getTime(),
       f.attendance.scheduledEndAt!.getTime(),
     );
+    assert.equal(request.ruleVersion, 2);
+    assert.equal(request.requiredWorkMinutes, 510);
+    assert.equal(request.unpaidBreakMinutes, 30);
   },
 );
 
@@ -521,6 +638,11 @@ integration(
       data: {
         checkOutAt: new Date(),
         scheduledEndAt: null,
+        ruleVersion: 1,
+        requiredWorkMinutes: null,
+        unpaidBreakMinutes: null,
+        halfDayThresholdMinutes: null,
+        shiftTimezone: null,
         overtimeMinutes: null,
         workedMinutes: 585,
       },

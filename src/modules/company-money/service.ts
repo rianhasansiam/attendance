@@ -45,6 +45,9 @@ function transactionDTO(
     note: record.note,
     createdAt: record.createdAt.toISOString(),
     createdBy: record.createdBy,
+    ...(record.subCompanyTransactionId
+      ? { subCompanyTransactionId: record.subCompanyTransactionId }
+      : {}),
   };
 }
 
@@ -266,6 +269,9 @@ function snapshot(record: TransactionWithActor) {
     note: record.note,
     createdById: record.createdById,
     createdAt: record.createdAt.toISOString(),
+    ...(record.subCompanyTransactionId
+      ? { subCompanyTransactionId: record.subCompanyTransactionId }
+      : {}),
   };
 }
 
@@ -328,6 +334,12 @@ async function currentRecord(
       "NOT_FOUND",
       "The requested transaction was not found.",
       404,
+    );
+  if (record.subCompanyTransactionId)
+    throw new DomainError(
+      "SUB_COMPANY_TRANSFER_LOCKED",
+      "Approved Sub company Money transfers are locked and cannot be changed or deleted.",
+      409,
     );
   if (record.version !== expectedVersion) throw conflict();
   return record;

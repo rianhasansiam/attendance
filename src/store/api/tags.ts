@@ -9,6 +9,7 @@ export const tagTypes = [
   "Reports",
   "DriveCosts",
   "CompanyMoney",
+  "SubCompanyMoney",
   "Salary",
   "Profile",
   "Audit",

@@ -44,6 +44,7 @@ export async function loadMessages(preference: Locale) {
     "salary",
     "officeWork",
     "workReport",
+    "subCompanyMoney",
   ] as const;
   const messages: AbstractIntlMessages = {};
   for (const namespace of namespaces) {

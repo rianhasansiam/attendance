@@ -44,6 +44,8 @@ Auth.js supports Google OAuth and optional application passwords for pre-provisi
 
 Every protected request re-reads the user and current role. Employee, admin and super-admin helpers are centralized. Management updates invalidate sessions on email/status/role changes. Elevated roles and global settings require super-admin permissions. Client navigation is convenience only.
 
+Sub company Money has a separate access policy: active Super Admins and the active account with normalized email `sayed@gmail.com` can manage pending deposits. This permission grants no access to other administrator pages. Only Super Admins can approve a transfer. Sub-company writes and Company Money writes share a PostgreSQL transaction advisory lock; approval removes the amount from the pending balance and inserts one uniquely linked Company Money addition atomically. Optimistic versions reject stale confirmations, immutable request receipts make retries safe, and approved records are locked in both ledgers. Account deletion detaches identity references while retaining financial facts and approvals.
+
 ## Attendance pipeline
 
 Authenticate → active employee and office → assigned shift / open attendance → office policy → single-use session/action-bound challenge → cryptographic passkey verification and approval/revocation → server geofence and GPS accuracy → trusted ingress IP against office networks → server timestamps and attendance state → serialized database transaction → attendance and immutable event.

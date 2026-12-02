@@ -22,6 +22,8 @@ type Domain =
   | "Devices"
   | "Reports"
   | "DriveCosts"
+  | "CompanyMoney"
+  | "SubCompanyMoney"
   | "DailyExpensesTransactions"
   | "Profile"
   | "Audit";
@@ -64,6 +66,8 @@ const dependencies: Partial<
       "Reports",
       "Devices",
       "DriveCosts",
+      "CompanyMoney",
+      "SubCompanyMoney",
       "DailyExpensesTransactions",
     ],
   },
@@ -80,6 +84,8 @@ const dependencies: Partial<
       "Reports",
       "Devices",
       "DriveCosts",
+      "CompanyMoney",
+      "SubCompanyMoney",
       "DailyExpensesTransactions",
     ],
   },

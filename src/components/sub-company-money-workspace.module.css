@@ -1,0 +1,258 @@
+.summary {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr;
+  gap: 18px;
+  margin-bottom: 24px;
+}
+.summaryCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 24px;
+  min-width: 0;
+}
+.pendingCard {
+  background: var(--green-light);
+  border-color: color-mix(in srgb, var(--green) 20%, var(--line));
+}
+.summaryLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.summaryCard strong {
+  display: block;
+  margin: 16px 0 8px;
+  font-size: clamp(22px, 2.4vw, 34px);
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.summaryCard p {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.65;
+}
+.flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 16px 20px;
+  margin-bottom: 24px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.flow p {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 11px;
+  margin: 0;
+}
+.filters {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.filters > * {
+  min-width: 0;
+}
+.filterActions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.history {
+  overflow: hidden;
+}
+.history table {
+  width: 100%;
+  table-layout: fixed;
+  white-space: normal;
+}
+.history table th,
+.history table td {
+  padding: 16px;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.history table th {
+  font-size: 10px;
+  letter-spacing: 0.5px;
+}
+.history th:nth-child(1) {
+  width: 14%;
+}
+.history th:nth-child(2) {
+  width: 17%;
+}
+.history th:nth-child(3) {
+  width: 27%;
+}
+.history th:nth-child(4) {
+  width: 22%;
+}
+.history th:nth-child(5) {
+  width: 20%;
+}
+.amount {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+}
+.cell small {
+  font-size: 10px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.note {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.notePreview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.noteFull summary {
+  cursor: pointer;
+  font-size: 10px;
+  color: var(--muted);
+}
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.rowActions :global(.button) {
+  white-space: normal;
+  font-size: 10px;
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.pending {
+  color: #8a5700;
+}
+.approved {
+  color: #276449;
+}
+.form {
+  display: grid;
+  gap: 18px;
+}
+.form p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin: 0;
+}
+.retry {
+  padding: 18px 20px;
+  margin-bottom: 24px;
+  border: 1px solid #e6c88a;
+  border-radius: 10px;
+  background: #fffaf0;
+}
+.retry p {
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+@media (max-width: 1050px) {
+  .summary {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pendingCard {
+    grid-column: 1 / -1;
+  }
+  .filters {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 760px) {
+  .summary {
+    gap: 12px;
+  }
+  .summaryCard {
+    padding: 18px;
+  }
+  .flow {
+    padding: 16px;
+  }
+  .filters {
+    padding: 18px;
+    grid-template-columns: 1fr;
+  }
+  .history table,
+  .history tbody {
+    display: block;
+  }
+  .history thead {
+    display: none;
+  }
+  .history table tbody {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+  }
+  .history table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .history table tbody td {
+    display: block;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+  }
+  .history td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 10px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .history td:nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .rowActions {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 380px) {
+  .summary {
+    grid-template-columns: 1fr;
+  }
+}

@@ -192,7 +192,9 @@
     "OVERTIME_ALREADY_REQUESTED": "此工作日已有加班申请，请刷新查看审批结果。",
     "LEAVE_REQUESTS_DISABLED": "请假申请现已停用。如需调整考勤，请联系管理员。",
     "ATTENDANCE_INCOMPLETE": "申请加班前须完成签到及签退。",
-    "OVERTIME_NOT_ELIGIBLE": "此工作日没有符合新申请条件的额外工时，请刷新考勤。"
+    "OVERTIME_NOT_ELIGIBLE": "此工作日没有符合新申请条件的额外工时，请刷新考勤。",
+    "SUB_COMPANY_TRANSACTION_LOCKED": "此资金已转入，已批准条目无法修改或删除。",
+    "SUB_COMPANY_TRANSFER_LOCKED": "此条目来自已批准的子公司资金转入，现已锁定，无法修改。"
   },
   "confirm": "确认",
   "validation": {

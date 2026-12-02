@@ -42,6 +42,7 @@
   "googleProfile": "Google profile",
   "footer": "A little more clarity in every workday.",
   "companyMoney": "Company money",
+  "subCompanyMoney": "Sub company Money",
   "overtimeRequests": "Overtime requests",
   "officeWork": "Office Work",
   "pendingNotifications": "{count, plural, one {# pending item} other {# pending items}}",

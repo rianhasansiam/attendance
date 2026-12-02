@@ -6,7 +6,13 @@ export async function FeatureMessages({
   children,
 }: {
   namespaces: Array<
-    "admin" | "employee" | "expenses" | "salary" | "officeWork" | "workReport"
+    | "admin"
+    | "employee"
+    | "expenses"
+    | "salary"
+    | "officeWork"
+    | "workReport"
+    | "subCompanyMoney"
   >;
   children: ReactNode;
 }) {

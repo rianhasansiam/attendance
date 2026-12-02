@@ -186,6 +186,7 @@ export function CompanyMoneyWorkspace({ canManage }: { canManage: boolean }) {
   function beginEdit(record: CompanyMoneyTransactionRecord) {
     if (
       !canManage ||
+      record.subCompanyTransactionId ||
       locked ||
       submitting.current ||
       editing ||
@@ -286,6 +287,7 @@ export function CompanyMoneyWorkspace({ canManage }: { canManage: boolean }) {
   async function removeTransaction(record: CompanyMoneyTransactionRecord) {
     if (
       !canManage ||
+      record.subCompanyTransactionId ||
       locked ||
       submitting.current ||
       editing ||
@@ -722,6 +724,10 @@ export function CompanyMoneyWorkspace({ canManage }: { canManage: boolean }) {
                           ({ id }) => id === row.id,
                         );
                         if (!record) return null;
+                        if (record.subCompanyTransactionId)
+                          return (
+                            <span className="muted">{t("transferLocked")}</span>
+                          );
                         return (
                           <div className={styles.rowActions}>
                             <button
@@ -794,8 +800,14 @@ export function CompanyMoneyWorkspace({ canManage }: { canManage: boolean }) {
                   {
                     key: "note",
                     label: t("note"),
-                    render: (value) => (
+                    render: (value, row) => (
                       <span className={styles.noteText}>
+                        {!!row.subCompanyTransactionId && (
+                          <span className="badge green">
+                            {t("subCompanyTransfer")}
+                          </span>
+                        )}
+                        {!!row.subCompanyTransactionId && " "}
                         {String(value || "—")}
                       </span>
                     ),

@@ -8,6 +8,7 @@ import reports from "../../messages/en/reports.json";
 import salary from "../../messages/en/salary.json";
 import officeWork from "../../messages/en/officeWork.json";
 import workReport from "../../messages/en/workReport.json";
+import subCompanyMoney from "../../messages/en/subCompanyMoney.json";
 declare module "next-intl" {
   interface AppConfig {
     Messages: {
@@ -21,6 +22,7 @@ declare module "next-intl" {
       salary: typeof salary;
       officeWork: typeof officeWork;
       workReport: typeof workReport;
+      subCompanyMoney: typeof subCompanyMoney;
     };
   }
 }

@@ -34,6 +34,7 @@ export type CompanyMoneyTransactionRecord = {
   note: string | null;
   createdAt: string;
   createdBy: { name: string | null; email: string } | null;
+  subCompanyTransactionId?: string | null;
 };
 
 export type CompanyMoneyOverview = {

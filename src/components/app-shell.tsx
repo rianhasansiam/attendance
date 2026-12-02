@@ -13,6 +13,7 @@ import type { SidebarNotificationHref } from "@/modules/notifications/contracts"
 import { canManageDailyExpenses } from "@/modules/daily-expenses/permissions";
 import { canAccessOfficeWork } from "@/modules/office-work/permissions";
 import { canAccessWorkReport } from "@/modules/work-report/permissions";
+import { canAccessSubCompanyMoney } from "@/modules/sub-company-money/permissions";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -134,12 +135,19 @@ export function AppShell({
     await signOut({ redirectTo: "/login" });
   }
   const [open, setOpen] = useState(false);
+  const subCompanyMoneyNavigation = canAccessSubCompanyMoney(user)
+    ? [{ label: "subCompanyMoney", href: "/sub-company-money", icon: Landmark }]
+    : [];
   const navigation = [
     ...(mode === "admin"
       ? [
-          ...adminNavigation.filter(
-            (item) => !item.canAccess || item.canAccess(user.role),
-          ),
+          ...adminNavigation
+            .filter((item) => !item.canAccess || item.canAccess(user.role))
+            .flatMap((item) =>
+              item.label === "companyMoney"
+                ? [item, ...subCompanyMoneyNavigation]
+                : [item],
+            ),
           ...(user.hasEmployeeProfile
             ? [
                 {
@@ -180,6 +188,7 @@ export function AppShell({
               ]
             : []),
         ]),
+    ...(mode === "employee" ? subCompanyMoneyNavigation : []),
     {
       label: "officeWork",
       href: "/office-work",

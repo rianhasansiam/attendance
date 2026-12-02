@@ -192,7 +192,9 @@
     "OVERTIME_ALREADY_REQUESTED": "This workday already has an overtime request. Refresh to view its decision.",
     "LEAVE_REQUESTS_DISABLED": "Leave requests are no longer available. Contact your administrator about attendance adjustments.",
     "ATTENDANCE_INCOMPLETE": "Check in and check out before requesting overtime.",
-    "OVERTIME_NOT_ELIGIBLE": "This workday has no eligible extra time for a new request. Refresh attendance."
+    "OVERTIME_NOT_ELIGIBLE": "This workday has no eligible extra time for a new request. Refresh attendance.",
+    "SUB_COMPANY_TRANSACTION_LOCKED": "This money has already been transferred. Approved entries cannot be changed or deleted.",
+    "SUB_COMPANY_TRANSFER_LOCKED": "This entry came from an approved sub company transfer and is locked against changes."
   },
   "confirm": "Confirm",
   "validation": {

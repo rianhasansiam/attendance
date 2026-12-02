@@ -49,6 +49,7 @@ const reviewSelect = {
   ruleVersion: true,
   requiredWorkMinutes: true,
   unpaidBreakMinutes: true,
+  creditedStartAt: true,
   reason: true,
   createdAt: true,
   updatedAt: true,
@@ -69,6 +70,14 @@ const reviewSelect = {
       requiredWorkMinutes: true,
       unpaidBreakMinutes: true,
       shiftTimezone: true,
+      lateApproval: {
+        select: {
+          status: true,
+          checkInAt: true,
+          scheduledStartAt: true,
+          lateMinutes: true,
+        },
+      },
       employee: {
         select: {
           id: true,

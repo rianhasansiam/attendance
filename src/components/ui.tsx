@@ -334,6 +334,8 @@ export function AttendanceHours({ record }: { record: DataRow }) {
       </div>
     );
   const regular = attendanceMinutes(record.regularWorkedMinutes);
+  const credited = attendanceMinutes(record.creditedWorkMinutes);
+  const arrivalCredit = attendanceMinutes(record.creditedArrivalMinutes);
   const extra = attendanceMinutes(record.extraWorkedMinutes);
   const shortage = attendanceMinutes(record.workShortageMinutes);
   return (
@@ -343,10 +345,25 @@ export function AttendanceHours({ record }: { record: DataRow }) {
           duration: duration(record.workedMinutes, locale),
         })}
       </strong>
+      {credited !== null &&
+        credited !== attendanceMinutes(record.workedMinutes) && (
+          <small>
+            {t("attendance.creditedWork", {
+              duration: duration(credited, locale),
+            })}
+          </small>
+        )}
       {regular !== null && (
         <small>
           {t("attendance.regularWorked", {
             duration: duration(regular, locale),
+          })}
+        </small>
+      )}
+      {arrivalCredit !== null && arrivalCredit > 0 && (
+        <small title={t("attendance.creditedStart")}>
+          {t("attendance.creditedArrival", {
+            duration: duration(arrivalCredit, locale),
           })}
         </small>
       )}

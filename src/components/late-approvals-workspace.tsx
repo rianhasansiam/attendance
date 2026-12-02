@@ -3,7 +3,8 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useEmployeeError, useEmployeeMessage } from "./employee-feedback";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { confirmAction } from "@/lib/client/alerts";
 import { useUrlFilters, pageFromSearch } from "@/lib/client/use-url-filters";
 import { useFreshness } from "@/store/freshness";
 import { useAppDispatch } from "@/store/hooks";
@@ -53,7 +54,25 @@ export function LateApprovalsWorkspace() {
   const [reviewNote, setReviewNote] = useState("");
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const reviewNoteInput = useRef<HTMLTextAreaElement>(null);
+  const active = useRef(true);
+  const generation = useRef(0);
+  const correctedWrite = useRef<{ abort(): void } | null>(null);
   const [needsReconcile, setNeedsReconcile] = useState(false);
+  useEffect(() => {
+    active.current = true;
+    const startedGeneration = generation.current;
+    return () => {
+      active.current = false;
+      generation.current = startedGeneration + 1;
+      if (correctedWrite.current) setNeedsReconcile(true);
+      correctedWrite.current?.abort();
+      correctedWrite.current = null;
+      submitting.current = false;
+      setBusy(false);
+      setReviewing(null);
+    };
+  }, []);
   const [actionError, setActionError] = useEmployeeError();
   const [message, setMessage] = useEmployeeMessage();
 
@@ -112,12 +131,97 @@ export function LateApprovalsWorkspace() {
     }
   }
 
+  async function approveCorrected() {
+    if (
+      !reviewing ||
+      submitting.current ||
+      needsReconcile ||
+      isFetching ||
+      !reviewing.attendance.employee ||
+      !reviewing.attendance.checkInAt ||
+      reviewing.attendance.lateMinutes <= 0 ||
+      reviewing.matchesAttendance === true
+    )
+      return;
+    const note = reviewNote.trim();
+    if (!note) {
+      setActionError({ key: "approvals.correctedNoteRequired" });
+      reviewNoteInput.current?.focus();
+      return;
+    }
+    const currentAttendance = {
+      checkInAt: reviewing.attendance.checkInAt,
+      scheduledStartAt: reviewing.attendance.scheduledStartAt ?? null,
+      lateMinutes: reviewing.attendance.lateMinutes,
+    };
+    const expectedId = reviewing.id;
+    const startedGeneration = generation.current;
+    const currentAttempt = () =>
+      active.current && generation.current === startedGeneration;
+    submitting.current = true;
+    setBusy(true);
+    setActionError("");
+    setMessage("");
+    try {
+      const confirmed = await confirmAction({
+        title: t("approvals.correctedConfirmTitle"),
+        text: t("approvals.correctedConfirmDescription", {
+          arrival: timestamp(
+            currentAttendance.checkInAt,
+            reviewing.attendance.shift.timezone,
+            locale,
+          ),
+          start: timestamp(
+            currentAttendance.scheduledStartAt,
+            reviewing.attendance.shift.timezone,
+            locale,
+          ),
+          minutes: currentAttendance.lateMinutes,
+        }),
+        confirmText: t("approvals.approveCorrected"),
+      });
+      if (!confirmed || !currentAttempt()) return;
+      const request = reviewLateApproval({
+        id: expectedId,
+        status: "APPROVED",
+        reviewNote: note,
+        currentAttendance,
+      });
+      correctedWrite.current = request;
+      await request.unwrap();
+      if (!currentAttempt()) return;
+      setReviewing(null);
+      setMessage("approvals.correctedApproved");
+    } catch (failure) {
+      if (!currentAttempt()) return;
+      setActionError(failure);
+      setNeedsReconcile(true);
+      await refreshRequests();
+    } finally {
+      if (generation.current === startedGeneration) {
+        correctedWrite.current = null;
+        submitting.current = false;
+        if (active.current) setBusy(false);
+      }
+    }
+  }
+
   const disabled = busy || needsReconcile || isFetching || !!error;
   const timezone = reviewing?.attendance.shift.timezone || "UTC";
   const attendanceChanged =
     !!reviewing &&
-    (reviewing.checkInAt !== reviewing.attendance.checkInAt ||
-      reviewing.lateMinutes !== reviewing.attendance.lateMinutes);
+    (reviewing.matchesAttendance === false ||
+      (reviewing.matchesAttendance === undefined &&
+        (reviewing.checkInAt !== reviewing.attendance.checkInAt ||
+          reviewing.lateMinutes !== reviewing.attendance.lateMinutes ||
+          (reviewing.attendance.scheduledStartAt !== undefined &&
+            reviewing.scheduledStartAt !==
+              reviewing.attendance.scheduledStartAt))));
+  const canApproveCorrected =
+    attendanceChanged &&
+    !!reviewing?.attendance.employee &&
+    !!reviewing.attendance.checkInAt &&
+    reviewing.attendance.lateMinutes > 0;
   return (
     <>
       <PageHeader
@@ -266,14 +370,16 @@ export function LateApprovalsWorkspace() {
               · {date(reviewing.attendance.attendanceDate, locale)}
             </p>
             <p className="muted">
+              <strong>{t("approvals.originalFacts")}</strong>
+              <br />
               {t("approvals.scheduledStart", {
                 time: reviewing.scheduledStartAt
-                  ? time(reviewing.scheduledStartAt, timezone, locale)
+                  ? timestamp(reviewing.scheduledStartAt, timezone, locale)
                   : t("approvals.unknownHistorical"),
               })}
               <br />
               {t("approvals.actualArrival", {
-                time: time(reviewing.checkInAt, timezone, locale),
+                time: timestamp(reviewing.checkInAt, timezone, locale),
                 count: reviewing.lateMinutes,
               })}
               <br />
@@ -287,23 +393,45 @@ export function LateApprovalsWorkspace() {
             </p>
             <Badge value={reviewing.status} />
             {attendanceChanged && (
-              <p className="notice">
+              <div className="notice" style={{ display: "block" }}>
                 {t("approvals.attendanceChanged", {
                   time: time(reviewing.attendance.checkInAt, timezone, locale),
                   count: reviewing.attendance.lateMinutes,
                 })}
-              </p>
+                <p>
+                  <strong>{t("approvals.currentFacts")}</strong>
+                  <br />
+                  {t("approvals.scheduledStart", {
+                    time: timestamp(
+                      reviewing.attendance.scheduledStartAt ?? null,
+                      timezone,
+                      locale,
+                    ),
+                  })}
+                  <br />
+                  {t("approvals.actualArrival", {
+                    time: timestamp(
+                      reviewing.attendance.checkInAt,
+                      timezone,
+                      locale,
+                    ),
+                    count: reviewing.attendance.lateMinutes,
+                  })}
+                </p>
+              </div>
             )}
-            {reviewing.status === "PENDING" &&
-            !reviewing.attendance.employee ? (
-              <p className="notice">{t("approvals.deletedEmployee")}</p>
-            ) : reviewing.status === "PENDING" ? (
-              <>
+            {(reviewing.status === "PENDING" || canApproveCorrected) &&
+              reviewing.attendance.employee && (
                 <div className="field">
                   <label htmlFor="late-approval-review-note">
-                    {t("approvals.reviewNote")}
+                    {t(
+                      canApproveCorrected
+                        ? "approvals.correctedReviewNote"
+                        : "approvals.reviewNote",
+                    )}
                   </label>
                   <textarea
+                    ref={reviewNoteInput}
                     id="late-approval-review-note"
                     rows={3}
                     maxLength={1000}
@@ -312,6 +440,22 @@ export function LateApprovalsWorkspace() {
                     onChange={(event) => setReviewNote(event.target.value)}
                   />
                 </div>
+              )}
+            {canApproveCorrected && (
+              <button
+                type="button"
+                className="button"
+                disabled={disabled}
+                onClick={() => void approveCorrected()}
+              >
+                {busy ? t("common.saving") : t("approvals.approveCorrected")}
+              </button>
+            )}
+            {reviewing.status === "PENDING" &&
+            !reviewing.attendance.employee ? (
+              <p className="notice">{t("approvals.deletedEmployee")}</p>
+            ) : reviewing.status === "PENDING" ? (
+              <>
                 {needsReconcile && (
                   <button
                     type="button"

@@ -56,7 +56,7 @@
     "lateReason": "迟到原因",
     "date": "日期",
     "shift": "班次",
-    "worked": "工作时长",
+    "worked": "实际及计入工时",
     "actualLate": "实际迟到（分钟）",
     "department": "部门",
     "fromDate": "开始日期",
@@ -152,7 +152,7 @@
     "correctionReason": "更正原因",
     "saveCorrection": "保存更正",
     "page": "第 {page, number} 页 · 时间按各员工班次时区显示",
-    "overtimeNote": "共 {count, number} 条匹配记录。应付净加班时长 = 已批准额外工时减去迟到及工时不足扣减。实际迟到超过 5 分钟扣减 30 分钟，包括已豁免的迟到。工时不足按每个已完成工作日的正常工时目标计算。待审批、已拒绝及考勤已变更的申请不增加收益。{unknown, plural, =0 {} other { # 条历史工时余额未知。}}"
+    "overtimeNote": "共 {count, number} 条匹配记录。应付净时长 = 已批准加班减去未获豁免的迟到及剩余正常工时不足。未获豁免的迟到：0–5 分钟不扣减；6–30 分钟扣减 30 分钟；超过 30 分钟按实际迟到分钟扣减。与考勤一致的迟到批准会免除迟到扣减，并从排班开始计入正常工时，实际签到签退记录保留。待审批、已拒绝及考勤已变更的加班申请不增加收益。{unknown, plural, =0 {} other { # 条历史工时余额未知。}}"
   },
   "settings": {
     "saved": "工作空间设置已保存。",
@@ -376,7 +376,8 @@
     "COMPANY_MONEY_REMOVED": "公司余额已扣除",
     "CompanyMoneyTransaction": "公司资金交易",
     "COMPANY_MONEY_UPDATED": "公司资金交易已更新",
-    "COMPANY_MONEY_DELETED": "公司资金交易已删除"
+    "COMPANY_MONEY_DELETED": "公司资金交易已删除",
+    "LATE_APPROVAL_REAPPROVED": "已批准更正后的迟到"
   },
   "companyMoney": {
     "eyebrow": "公司财务",

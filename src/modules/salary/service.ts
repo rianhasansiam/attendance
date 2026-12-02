@@ -3,7 +3,6 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { DomainError } from "@/lib/errors";
 import { writeAudit } from "@/modules/audit/service";
-import { countedOvertimeMinutes } from "@/modules/attendance/overtime-policy";
 import { initialConfiguration } from "@/modules/daily-expenses/service";
 import { assertSuperAdmin, type Actor } from "@/modules/management/permissions";
 import { reportRecords, type ReportRecord } from "@/modules/reports/service";
@@ -220,6 +219,9 @@ function attendanceDTO(record: ReportRecord): SalaryAttendanceDTO {
     checkInAt: record.checkInAt?.toISOString() ?? null,
     checkOutAt: record.checkOutAt?.toISOString() ?? null,
     workedMinutes: record.workedMinutes,
+    creditedWorkMinutes: record.creditedWorkMinutes,
+    creditedArrivalMinutes: record.creditedArrivalMinutes,
+    creditedStartAt: record.creditedStartAt?.toISOString() ?? null,
     requiredWorkMinutes: record.requiredWorkMinutes,
     unpaidBreakMinutes: record.unpaidBreakMinutes,
     regularWorkedMinutes: record.regularWorkedMinutes,
@@ -229,14 +231,8 @@ function attendanceDTO(record: ReportRecord): SalaryAttendanceDTO {
     approvedOvertimeMinutes: record.approvedOvertimeMinutes,
     overtimeRequestStatus: record.overtimeRequestStatus,
     overtimeApprovalMatchesAttendance: record.overtimeApprovalMatchesAttendance,
-    // Keep the same approved credit and attendance deductions as reports.
-    payableOvertimeMinutes: countedOvertimeMinutes({
-      approvedOvertimeMinutes: record.approvedOvertimeMinutes,
-      lateMinutes: record.lateMinutes,
-      completedWorkedMinutes:
-        record.checkInAt && record.checkOutAt ? record.workedMinutes : null,
-      requiredWorkMinutes: record.requiredWorkMinutes,
-    }),
+    // Reuse the authoritative outcome, including any matching late approval.
+    payableOvertimeMinutes: record.payableOvertimeMinutes,
     status: record.status,
     actualStatus: record.actualStatus,
     lateMinutes: record.lateMinutes,

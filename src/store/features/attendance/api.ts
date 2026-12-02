@@ -82,13 +82,34 @@ export const attendanceApi = baseApi.injectEndpoints({
               ...attendanceChangedTags,
             ],
     }),
+    submitOvertimeRequest: build.mutation<
+      AttendanceRecord,
+      { attendanceId: string; reason: string }
+    >({
+      query: ({ attendanceId, reason }) => ({
+        url: `/api/attendance/${encodeURIComponent(attendanceId)}/overtime-request`,
+        method: "POST",
+        body: { reason },
+      }),
+      invalidatesTags: (_result, error) =>
+        error ? [] : ["Attendance", ...attendanceChangedTags],
+    }),
     lateApprovals: build.query<LateApprovalPage, LateApprovalQuery>({
       query: (params) => ({ url: "/api/admin/late-approvals", params }),
       providesTags: ["LateApprovals"],
     }),
     reviewLateApproval: build.mutation<
       LateApprovalRequest,
-      { id: string; status: "APPROVED" | "REJECTED"; reviewNote?: string }
+      {
+        id: string;
+        status: "APPROVED" | "REJECTED";
+        reviewNote?: string;
+        currentAttendance?: {
+          checkInAt: string;
+          scheduledStartAt: string | null;
+          lateMinutes: number;
+        };
+      }
     >({
       query: ({ id, ...body }) => ({
         url: `/api/admin/late-approvals/${encodeURIComponent(id)}`,
@@ -165,6 +186,18 @@ function displayRecord(record: AttendanceRecord): AttendanceRecord {
       : {}),
     ...(record.workShortageMinutes !== undefined
       ? { workShortageMinutes: record.workShortageMinutes }
+      : {}),
+    ...(record.creditedWorkMinutes !== undefined
+      ? { creditedWorkMinutes: record.creditedWorkMinutes }
+      : {}),
+    ...(record.creditedArrivalMinutes !== undefined
+      ? { creditedArrivalMinutes: record.creditedArrivalMinutes }
+      : {}),
+    ...(record.creditedStartAt !== undefined
+      ? { creditedStartAt: record.creditedStartAt }
+      : {}),
+    ...(record.ruleVersion !== undefined
+      ? { ruleVersion: record.ruleVersion }
       : {}),
     ...(record.payableOvertimeMinutes !== undefined
       ? { payableOvertimeMinutes: record.payableOvertimeMinutes }
@@ -284,6 +317,85 @@ export function applyConfirmedAttendance(
   };
 }
 
+/** Update only matching records; submitting a historical request must not replace today's attendance. */
+export function applyConfirmedOvertimeRequest(record: AttendanceRecord) {
+  const confirmed = displayRecord(record);
+  return async (dispatch: AppDispatch, getState: () => RootState) => {
+    const args = attendanceApi.util
+      .selectCachedArgsForQuery(getState(), "employeeHistory")
+      .filter((arg) =>
+        attendanceApi.endpoints.employeeHistory
+          .select(arg)(getState())
+          .data?.records.some((row) => row.id === confirmed.id),
+      );
+    const previousDay =
+      attendanceApi.endpoints.employeeDay.select(undefined)(getState()).data;
+    const touchesDay =
+      previousDay &&
+      (previousDay.today?.id === confirmed.id ||
+        previousDay.recent.some((row) => row.id === confirmed.id));
+    const running = [
+      ...(touchesDay
+        ? [
+            dispatch(
+              attendanceApi.util.getRunningQueryThunk("employeeDay", undefined),
+            ),
+          ]
+        : []),
+      ...args.map((arg) =>
+        dispatch(
+          attendanceApi.util.getRunningQueryThunk("employeeHistory", arg),
+        ),
+      ),
+    ].filter((task) => task != null);
+    for (const task of running) task.abort();
+    await Promise.allSettled(running);
+    if (getState().workspaceUi.status !== "active") return;
+    const day =
+      attendanceApi.endpoints.employeeDay.select(undefined)(getState()).data;
+    if (
+      day &&
+      (day.today?.id === confirmed.id ||
+        day.recent.some((row) => row.id === confirmed.id))
+    ) {
+      dispatch(
+        attendanceApi.util.upsertQueryEntries([
+          {
+            endpointName: "employeeDay",
+            arg: undefined,
+            value: {
+              ...day,
+              today: day.today?.id === confirmed.id ? confirmed : day.today,
+              recent: day.recent.map((row) =>
+                row.id === confirmed.id ? confirmed : row,
+              ),
+            },
+          },
+        ]),
+      );
+    }
+    for (const arg of args) {
+      const history =
+        attendanceApi.endpoints.employeeHistory.select(arg)(getState()).data;
+      if (!history?.records.some((row) => row.id === confirmed.id)) continue;
+      dispatch(
+        attendanceApi.util.upsertQueryEntries([
+          {
+            endpointName: "employeeHistory",
+            arg,
+            value: {
+              ...history,
+              records: history.records.map((row) =>
+                row.id === confirmed.id ? confirmed : row,
+              ),
+            },
+          },
+        ]),
+      );
+    }
+  };
+}
+
 export const {
   useEmployeeDayQuery,
   useLazyEmployeeDayQuery,
@@ -291,6 +403,7 @@ export const {
   useEmployeeDevicesQuery,
   useRevokeEmployeeDeviceMutation,
   useSaveLateReasonMutation,
+  useSubmitOvertimeRequestMutation,
   useLateApprovalsQuery,
   useReviewLateApprovalMutation,
   useOvertimeRequestsQuery,

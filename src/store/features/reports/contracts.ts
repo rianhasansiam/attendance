@@ -45,6 +45,9 @@ export type AttendanceReportRow = JsonRecord & {
     | "COMPLETE"
     | "NON_WORKING";
   workedMinutes: number;
+  creditedWorkMinutes?: number;
+  creditedArrivalMinutes?: number;
+  creditedStartAt?: string | null;
   overtimeMinutes: number | null;
   approvedOvertimeMinutes: number;
   requestedOvertimeMinutes: number | null;

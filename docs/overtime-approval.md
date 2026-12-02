@@ -1,16 +1,18 @@
 # Overtime approval
 
-New attendance uses version 2 of the office working-time policy. Each shift defines its office, start/end time, timezone, unpaid break, arrival grace, and half-day threshold. Required regular work is the captured schedule duration minus the configured unpaid break. An 08:30-17:30 shift with a 30-minute break requires 510 net minutes (8.5 hours); a 09:00-17:30 shift with a 60-minute break requires 450 net minutes (7.5 hours).
+New attendance uses version 2 of the office working-time policy. Each shift defines its office, start/end time, timezone, unpaid break, and half-day threshold. All shifts use a fixed five-minute arrival grace; it is not configurable. Required regular work is the captured schedule duration minus the configured unpaid break. An 08:30-17:30 shift with a 30-minute break requires 510 net minutes (8.5 hours); a 09:00-17:30 shift with a 60-minute break requires 450 net minutes (7.5 hours).
 
 ```text
 elapsedMinutes = floor((checkout - checkin) / 60000)
-netWorkedMinutes = max(0, elapsedMinutes - capturedUnpaidBreakMinutes)
+actualWorkedMinutes = max(0, elapsedMinutes - capturedUnpaidBreakMinutes)
 requiredWorkMinutes = capturedScheduleMinutes - capturedUnpaidBreakMinutes
+creditedRegularStart = matchingApprovedLate ? capturedScheduledStart : actualCheckIn
+creditedWorkMinutes = max(0, floor((checkout - creditedRegularStart) / 60000) - capturedUnpaidBreakMinutes)
 afterDutyEndMinutes = max(0, floor((checkout - max(checkin, capturedDutyEnd)) / 60000))
-extraMinutes = min(afterDutyEndMinutes, max(0, netWorkedMinutes - requiredWorkMinutes))
+extraMinutes = min(afterDutyEndMinutes, max(0, creditedWorkMinutes - requiredWorkMinutes))
 ```
 
-Employees qualify only when `extraMinutes > 60`: 60 completed extra minutes earns zero credit; 61 completed extra minutes requests all 61. The threshold is not subtracted from approved duration. Extra work must occur after duty end and after the employee completes the required regular net work. Early arrival alone earns no overtime. Version 1 historical attendance and approvals retain their original calculation and 60-minute eligibility.
+Employees qualify only when `extraMinutes > 60`: 60 completed extra minutes earns zero credit; 61 completed extra minutes requests all 61. The threshold is not subtracted from approved duration. A matching late approval counts regular work from scheduled start, but extra time remains capped by actual work after duty end. It never becomes approved overtime automatically. Early arrival alone earns no overtime. Version 1 historical attendance and overtime requests retain their original request calculation and 60-minute eligibility.
 
 ## Employee checkout
 
@@ -22,17 +24,21 @@ New check-ins save version 2 schedule boundaries, required net work, break, half
 
 ## Super Admin review
 
+An employee whose completed version 2 workday becomes eligible after late approval can submit a reason from **Request overtime** in My day, recent attendance, or history. `POST /api/attendance/[id]/overtime-request` accepts only `{ reason }` for the employee's own completed workday, uses the saved punches and policy, and creates one Pending request when eligible extra work exceeds 60 minutes. It accepts no client duration or decision and does not alter attendance times. Any existing request, including a rejected or stale one, blocks a duplicate; existing requests are never resized. Network failures require a fresh read before another manual attempt, with no automatic POST retry.
+
 Only Super Admins can open `/admin/overtime-requests` or its list/review APIs. The table supports employee-name/ID search, status, inclusive attendance-date range, department, and pagination. Pending requests appear first by default, newest first. Approval and rejection require confirmation; rejection permits an optional reason. Super Admin self-review is allowed.
 
 `GET /api/admin/overtime-requests` lists requests; `PATCH /api/admin/overtime-requests/[id]` accepts Approved or Rejected, with a rejection reason only for rejection. The service rechecks the persisted active role inside its transaction. Employee locks, a unique attendance reference, and a conditional Pending-only transition prevent competing checkouts and decisions. A decision stores reviewer/time and writes audit and attendance events in the same transaction. Deleted employees' requests remain read-only history; deleting a reviewer retains the decision timestamp.
 
-Corrections preserve the original request and its status. Approval counts only while captured check-in, scheduled end, checkout, requested duration, rule version, required work, and unpaid break still match attendance. An outdated Pending request can be rejected but cannot be approved. There is no request editing, reopening, revision, or historical submission workflow.
+Corrections preserve the original request and its status. Approval counts only while its captured attendance and policy facts still match. An outdated Pending request can be rejected but cannot be approved. Existing requests have no editing, reopening, resizing, or revision workflow. A previously unrequested completed version 2 workday may use the employee submission flow described above.
 
 ## Official totals and payroll
 
 Attendance displays expose requested duration/status and approved minutes separately from the retained signed work-hour balance. Pending, rejected, outdated, and unrequested records contribute zero positive credit on all dates. Historical records are preserved without automatic requests or approvals. Unknown historical schedules remain unknown facts, while their unapproved credit is known zero.
 
-The shared net-total policy retains the existing 30-minute penalty for actual recorded lateness above five minutes. On completed version 2 days, it also subtracts `max(0, capturedRequiredWorkMinutes - netWorkedMinutes)`. Completed legacy days retain the fixed 510-minute target and their gross worked minutes. Open attendance has no completed-day shortage yet. These deductions also apply when approved credit is zero and can make totals negative. Approval grants the full requested extra time before these deductions; late approval does not waive them. Attendance tables display work progress, approved credit, and payable overtime separately so a negative total is explained rather than presented as approved extra work.
+The late deduction is zero for recorded lateness of 0-5 minutes, 30 minutes for 6-30 minutes, and the actual late minutes above 30. A matching approved late request waives this deduction entirely and counts regular work from scheduled start. Actual punches, actual late duration, and actual worked minutes remain available as recorded facts; credited work is shown separately. Pending, rejected, and mismatched late requests grant no waiver or arrival credit.
+
+Completed version 2 days subtract `max(0, capturedRequiredWorkMinutes - creditedWorkMinutes)`. An approved arrival therefore removes the shortage caused by that arrival, while any remaining early-departure or other regular-work shortage still applies. Completed legacy days retain their fixed 510-minute target and original actual worked-time calculation, with the same current late deduction and matching-approval waiver policy. Open attendance has no completed-day shortage yet. Deductions can still make totals negative when approved overtime credit is zero. Overtime approval grants the full requested extra time before any unexcused late deduction and remaining shortage. Attendance tables distinguish actual work, credited regular work, approved overtime, and net payable overtime.
 
 Employee/admin views, filtered totals, PDF reports, and salary/DOCX calculations share this policy. Report hydration retains the scanned request facts, preventing concurrent decisions from mixing row and total snapshots. Salary tokens cover request status and source facts; changes require recalculation before download. Retained salary previews become stale on relevant refreshes and route activation.
 

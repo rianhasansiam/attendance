@@ -1,6 +1,10 @@
 import { hasLoginIdentity } from "@/modules/auth/account-policy";
 import { attendanceDisplaySelect } from "./queries";
-import { attendanceOutcome, type AttendanceOutcomeInput } from "./outcome";
+import {
+  attendanceArrival,
+  attendanceOutcome,
+  type AttendanceOutcomeInput,
+} from "./outcome";
 import { Prisma, type Shift, type EmployeeShift } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
@@ -126,7 +130,8 @@ export async function saveLateReason(
           "Attendance was not found.",
           404,
         );
-      if (!record.checkInAt || record.lateMinutes <= 0)
+      const lateMinutes = attendanceArrival(record).actualLateMinutes;
+      if (!record.checkInAt || lateMinutes <= 0)
         throw new DomainError(
           "ATTENDANCE_NOT_LATE",
           "A late reason is only needed for a late check-in.",
@@ -154,7 +159,7 @@ export async function saveLateReason(
                   create: {
                     checkInAt: record.checkInAt,
                     scheduledStartAt: record.scheduledStartAt,
-                    lateMinutes: record.lateMinutes,
+                    lateMinutes,
                     reason,
                   },
                 },
@@ -336,17 +341,20 @@ export async function previewCheckout(actor: EmployeeActor) {
       halfDayThresholdMinutes: true,
       shiftTimezone: true,
       lateMinutes: true,
+      lateApproval: true,
       shift: true,
     },
   });
   assertAttendanceState("CHECK_OUT", attendance);
   const serverTime = new Date();
   const captured = checkoutContext(attendance!, serverTime);
+  const arrival = attendanceArrival({ ...attendance!, ...captured });
   const extraMinutes = calculateEligibleOvertime(
     attendance!.checkInAt!,
     serverTime,
     captured.scheduledEndAt,
     captured,
+    arrival.creditedStartAt,
   );
   if (extraMinutes === null)
     throw new DomainError(
@@ -362,6 +370,14 @@ export async function previewCheckout(actor: EmployeeActor) {
     captured.scheduledEndAt,
     captured,
   );
+  const creditedWorkMinutes = calculateCheckOut(
+    arrival.creditedStartAt!,
+    serverTime,
+    captured.halfDayThresholdMinutes,
+    arrival.effectiveLateMinutes,
+    captured.scheduledEndAt,
+    captured,
+  ).workedMinutes;
   return {
     attendanceId: attendance!.id,
     employeeName: actor.name || actor.email,
@@ -373,10 +389,16 @@ export async function previewCheckout(actor: EmployeeActor) {
     requiredWorkMinutes: captured.requiredWorkMinutes,
     unpaidBreakMinutes: captured.unpaidBreakMinutes,
     workedMinutes,
-    regularWorkedMinutes: Math.min(workedMinutes, captured.requiredWorkMinutes),
+    creditedWorkMinutes,
+    creditedArrivalMinutes: Math.max(0, creditedWorkMinutes - workedMinutes),
+    creditedStartAt: arrival.creditedStartAt,
+    regularWorkedMinutes: Math.min(
+      creditedWorkMinutes,
+      captured.requiredWorkMinutes,
+    ),
     workShortageMinutes: Math.max(
       0,
-      captured.requiredWorkMinutes - workedMinutes,
+      captured.requiredWorkMinutes - creditedWorkMinutes,
     ),
     timezone: captured.shiftTimezone,
   };
@@ -497,7 +519,11 @@ export async function recordAttendance(
                       checkInAt: { not: null },
                       checkOutAt: null,
                     },
-                    include: { shift: true, overtimeRequest: true },
+                    include: {
+                      shift: true,
+                      overtimeRequest: true,
+                      lateApproval: true,
+                    },
                   }),
               );
               if (action === "CHECK_IN" && openAttendance)
@@ -587,12 +613,16 @@ export async function recordAttendance(
                     ),
                     shiftTimezone: shift.timezone,
                   };
+              const arrival = checkout
+                ? attendanceArrival({ ...openAttendance!, ...timePolicy })
+                : null;
               const requestedMinutes = checkout
                 ? calculateEligibleOvertime(
                     existing!.checkInAt!,
                     now,
                     timePolicy.scheduledEndAt,
                     timePolicy,
+                    arrival!.creditedStartAt,
                   )
                 : null;
               if (checkout && requestedMinutes === null)
@@ -722,6 +752,9 @@ export async function recordAttendance(
                                     timePolicy.requiredWorkMinutes,
                                   unpaidBreakMinutes:
                                     timePolicy.unpaidBreakMinutes,
+                                  creditedStartAt: arrival!.isExcusedLate
+                                    ? arrival!.creditedStartAt
+                                    : null,
                                   reason: checkout!.overtimeReason!,
                                 },
                               },
@@ -824,7 +857,6 @@ export function sanitizeAttendance<
     attendanceDate: record.attendanceDate,
     checkInAt: record.checkInAt,
     checkOutAt: record.checkOutAt,
-    lateMinutes: record.lateMinutes,
     lateReason: record.lateReason,
     workedMinutes: record.workedMinutes,
     ...attendanceOutcome(record),
@@ -952,7 +984,6 @@ export async function employeeDashboard(
           attendanceDate: day,
           checkInAt: null,
           checkOutAt: null,
-          lateMinutes: 0,
           lateReason: null,
           workedMinutes: 0,
           ...attendanceOutcome({

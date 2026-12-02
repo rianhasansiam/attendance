@@ -56,7 +56,7 @@
     "lateReason": "Late reason",
     "date": "Date",
     "shift": "Shift",
-    "worked": "Worked hours",
+    "worked": "Work & credit",
     "actualLate": "Actual late (min)",
     "department": "Department",
     "fromDate": "From date",
@@ -152,7 +152,7 @@
     "correctionReason": "Reason for correction",
     "saveCorrection": "Save correction",
     "page": "Page {page, number} · Times use each employee’s shift timezone",
-    "overtimeNote": "Across {count, plural, one {# matching record} other {# matching records}}. Net payable overtime = approved extra time minus late and shortfall deductions. Actual lateness over 5 minutes deducts 30 minutes, including excused lateness. Shortfall uses each completed day’s regular target. Pending, rejected and changed requests add no credit.{unknown, plural, =0 {} one { # historical work-hour balance is unknown.} other { # historical work-hour balances are unknown.}}"
+    "overtimeNote": "Across {count, plural, one {# matching record} other {# matching records}}. Net payable = approved overtime minus unexcused late and remaining regular-work shortfall. Unexcused lateness: 0–5 minutes has no deduction; 6–30 deducts 30 minutes; over 30 deducts the actual late minutes. Matching late approval waives the late deduction and counts regular work from scheduled start. Actual punches are retained. Pending, rejected and changed overtime requests add no credit.{unknown, plural, =0 {} one { # historical work-hour balance is unknown.} other { # historical work-hour balances are unknown.}}"
   },
   "settings": {
     "saved": "Workspace settings saved.",
@@ -376,7 +376,8 @@
     "COMPANY_MONEY_REMOVED": "Company balance removed",
     "CompanyMoneyTransaction": "Company money transaction",
     "COMPANY_MONEY_UPDATED": "Company money transaction updated",
-    "COMPANY_MONEY_DELETED": "Company money transaction deleted"
+    "COMPANY_MONEY_DELETED": "Company money transaction deleted",
+    "LATE_APPROVAL_REAPPROVED": "Corrected lateness approved"
   },
   "companyMoney": {
     "eyebrow": "COMPANY FINANCES",

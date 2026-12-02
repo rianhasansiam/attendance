@@ -20,7 +20,13 @@ export const attendanceDisplaySelect = {
   shiftTimezone: true,
   shift: { select: { timezone: true } },
   lateApproval: {
-    select: { id: true, status: true, checkInAt: true, lateMinutes: true },
+    select: {
+      id: true,
+      status: true,
+      checkInAt: true,
+      scheduledStartAt: true,
+      lateMinutes: true,
+    },
   },
   overtimeRequest: true,
 } satisfies Prisma.AttendanceSelect;

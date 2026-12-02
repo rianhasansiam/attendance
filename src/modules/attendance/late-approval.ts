@@ -12,8 +12,31 @@ import {
   paginationSchema,
 } from "@/modules/management/validation";
 import { approvalMatchesAttendance } from "./outcome";
+import { calculateRecordedLateMinutes } from "./overtime-policy";
 
-export const lateApprovalReviewSchema = leaveReviewSchema;
+export const lateApprovalReviewSchema = leaveReviewSchema
+  .extend({
+    currentAttendance: z
+      .object({
+        checkInAt: z.iso.datetime(),
+        scheduledStartAt: z.iso.datetime().nullable(),
+        lateMinutes: z.number().int().min(6).max(2880),
+      })
+      .strict()
+      .optional(),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.currentAttendance &&
+      (value.status !== "APPROVED" || !value.reviewNote?.trim())
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["reviewNote"],
+        message:
+          "Approving corrected lateness requires an approval and a review note.",
+      });
+  });
 export const lateApprovalFilterSchema = paginationSchema
   .pick({ page: true, pageSize: true })
   .extend({
@@ -39,7 +62,9 @@ const reviewSelect = {
       id: true,
       attendanceDate: true,
       checkInAt: true,
+      scheduledStartAt: true,
       lateMinutes: true,
+      shiftTimezone: true,
       employee: {
         select: {
           id: true,
@@ -51,6 +76,28 @@ const reviewSelect = {
     },
   },
 } satisfies Prisma.LateApprovalRequestSelect;
+
+type ReviewRecord = Prisma.LateApprovalRequestGetPayload<{
+  select: typeof reviewSelect;
+}>;
+function requestDTO(request: ReviewRecord) {
+  return {
+    ...request,
+    matchesAttendance: approvalMatchesAttendance(request.attendance, request),
+    attendance: {
+      ...request.attendance,
+      lateMinutes: calculateRecordedLateMinutes(
+        request.attendance.checkInAt,
+        request.attendance.scheduledStartAt,
+        request.attendance.lateMinutes,
+      ),
+      shift: {
+        timezone:
+          request.attendance.shiftTimezone ?? request.attendance.shift.timezone,
+      },
+    },
+  };
+}
 
 export async function listLateApprovals(
   actor: Actor,
@@ -72,7 +119,7 @@ export async function listLateApprovals(
     ],
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
-  return { items, total, page, pageSize };
+  return { items: items.map(requestDTO), total, page, pageSize };
 }
 
 export async function reviewLateApproval(
@@ -83,8 +130,18 @@ export async function reviewLateApproval(
   authorizeRole(actor.role, "ADMIN");
   const id = idSchema.parse(requestId);
   const decision = lateApprovalReviewSchema.parse(input);
+  const { currentAttendance, ...review } = decision;
+  const target = await db.lateApprovalRequest.findUnique({
+    where: { id },
+    select: { attendance: { select: { employeeId: true } } },
+  });
+  if (!target)
+    throw new DomainError("NOT_FOUND", "Late approval request not found.", 404);
   return db.$transaction(
     async (tx) => {
+      // Match the lock order used by checkout, corrections and overtime submission.
+      if (target.attendance.employeeId)
+        await tx.$queryRaw`SELECT id FROM "Employee" WHERE id = ${target.attendance.employeeId} FOR UPDATE`;
       // Hold access stable for the transaction, and reject stale role DTOs.
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
       const reviewer = await tx.user.findUnique({
@@ -120,7 +177,30 @@ export async function reviewLateApproval(
           "Another administrator must review your late request.",
           403,
         );
-      if (previous.status !== "PENDING")
+      const matches = approvalMatchesAttendance(previous.attendance, previous);
+      const reapprove = currentAttendance !== undefined;
+      const currentLateMinutes = calculateRecordedLateMinutes(
+        previous.attendance.checkInAt,
+        previous.attendance.scheduledStartAt,
+        previous.attendance.lateMinutes,
+      );
+      if (
+        reapprove &&
+        (matches ||
+          !previous.attendance.checkInAt ||
+          currentLateMinutes <= 5 ||
+          previous.attendance.checkInAt.toISOString() !==
+            currentAttendance.checkInAt ||
+          (previous.attendance.scheduledStartAt?.toISOString() ?? null) !==
+            currentAttendance.scheduledStartAt ||
+          currentLateMinutes !== currentAttendance.lateMinutes)
+      )
+        throw new DomainError(
+          "ATTENDANCE_CHANGED",
+          "The current arrival changed or has already been reviewed. Refresh before approving corrected lateness.",
+          409,
+        );
+      if (!reapprove && previous.status !== "PENDING")
         throw new DomainError(
           "LATE_APPROVAL_ALREADY_REVIEWED",
           "This late request has already been reviewed. Refresh the list.",
@@ -128,18 +208,32 @@ export async function reviewLateApproval(
         );
       // Corrections must not make an old request authorize different arrival facts.
       // Rejection remains available so a stale pending request can be finalized.
-      if (
-        decision.status === "APPROVED" &&
-        !approvalMatchesAttendance(previous.attendance, previous)
-      )
+      if (!reapprove && review.status === "APPROVED" && !matches)
         throw new DomainError(
           "ATTENDANCE_CHANGED",
           "Attendance changed after this request. This request can no longer be approved.",
           409,
         );
       const changed = await tx.lateApprovalRequest.updateMany({
-        where: { id, status: "PENDING" },
-        data: { ...decision, reviewedById: actor.id, reviewedAt: new Date() },
+        where: {
+          id,
+          status: previous.status,
+          reviewedAt: previous.reviewedAt,
+          checkInAt: previous.checkInAt,
+          lateMinutes: previous.lateMinutes,
+        },
+        data: {
+          ...review,
+          ...(reapprove
+            ? {
+                checkInAt: previous.attendance.checkInAt!,
+                scheduledStartAt: previous.attendance.scheduledStartAt,
+                lateMinutes: currentLateMinutes,
+              }
+            : {}),
+          reviewedById: actor.id,
+          reviewedAt: new Date(),
+        },
       });
       if (changed.count !== 1)
         throw new DomainError(
@@ -153,7 +247,9 @@ export async function reviewLateApproval(
       });
       await writeAudit(
         actor.id,
-        `LATE_APPROVAL_${decision.status}`,
+        reapprove
+          ? "LATE_APPROVAL_REAPPROVED"
+          : `LATE_APPROVAL_${review.status}`,
         "LateApprovalRequest",
         id,
         previous,
@@ -164,11 +260,13 @@ export async function reviewLateApproval(
         data: {
           attendanceId: previous.attendanceId,
           employeeId: previous.attendance.employee.id,
-          type: `LATE_APPROVAL_${decision.status}`,
+          type: reapprove
+            ? "LATE_APPROVAL_REAPPROVED"
+            : `LATE_APPROVAL_${review.status}`,
           metadata: { actorId: actor.id, requestId: id },
         },
       });
-      return result;
+      return requestDTO(result);
     },
     {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,

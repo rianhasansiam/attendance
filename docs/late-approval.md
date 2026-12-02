@@ -14,37 +14,40 @@ requests. Review remains available to Admin and Super Admin.
 
 Admin and Super Admin can review requests at `/admin/late-approvals`, filter by
 status, and approve or reject with an optional review note. A request transitions
-once from `PENDING` to `APPROVED` or `REJECTED`. Review records the reviewer and time
+from `PENDING` to `APPROVED` or `REJECTED`. Matching reviewed decisions remain final. An explicit corrected-lateness approval is available only when the request no longer matches current attendance and the employee still has a late check-in. Review records the reviewer and time
 and writes both the administrative audit and attendance event transactionally.
 
 The attendance record keeps its original status, punches, late duration, and
 reason. API display projections expose the original `actualStatus`,
 `actualLateMinutes`, `lateApprovalStatus`, `isExcusedLate`, `effectiveLateMinutes`,
-and effective `status`. Approved lateness has zero effective late minutes; a
-`LATE` status becomes `PRESENT` for reporting. Half-day status remains half-day.
-Pending, rejected, and unrequested late arrivals retain their late count.
+and effective `status`. Matching approved lateness has zero effective late
+minutes and waives the late deduction. Regular work is credited from the
+scheduled start while actual check-in, checkout, lateness, and actual worked
+hours stay recorded. Displays distinguish actual work from credited regular
+work. Pending, rejected, unrequested, and mismatched late arrivals receive no
+waiver or arrival credit.
 
 An approval only excuses the check-in and late-duration facts captured in its
 request. A subsequent correction preserves the audit decision but stops it from
-excusing different arrival facts. A pending request whose facts changed cannot be
-approved; it can still be rejected.
+excusing different arrival facts. An outdated pending request can still be rejected. To excuse corrected facts, an administrator must review the original and current arrival details, enter a required review note, and explicitly confirm **Approve corrected lateness**. This captures the current check-in, scheduled start, and derived late minutes after an optimistic comparison under the employee lock. Original reason and request time remain unchanged; the prior decision and old/new facts are audited with `LATE_APPROVAL_REAPPROVED`. A matching reviewed decision cannot be approved again.
 
-Checkout or status corrections preserve the recorded late duration when the
-arrival timestamp is unchanged, even if the shift start or grace settings were
-edited later. New or changed arrival timestamps are recalculated using the
-captured start when available and the existing shift grace rule.
-
-The existing grace definition is unchanged: elapsed minutes at or below grace
-produce zero late minutes; once grace is exceeded, actual late minutes are
-`ceil((checkIn - scheduledStart) / 60000)`.
+Arrival checks use a fixed five-minute grace for every shift. The configurable
+shift-grace input is retired; administrators cannot choose a different grace.
+Recorded arrivals no more than five minutes after scheduled start have zero late
+minutes. Once five minutes is exceeded, late minutes are the full delay rounded
+up: `ceil((checkIn - scheduledStart) / 60000)`. Known saved schedule boundaries
+govern corrections and reporting, preserving actual punches and stored audit
+facts while projecting the current attendance policy.
 
 New attendance uses the version 2 working-time policy captured at check-in:
 
 ```text
 requiredWorkMinutes = capturedScheduleMinutes - capturedUnpaidBreakMinutes
 workedMinutes = max(0, floor((checkOut - checkIn) / 60000) - capturedUnpaidBreakMinutes)
+creditedRegularStart = matchingApprovedLate ? capturedScheduledStart : actualCheckIn
+creditedWorkMinutes = max(0, floor((checkOut - creditedRegularStart) / 60000) - capturedUnpaidBreakMinutes)
 afterDutyEndMinutes = max(0, floor((checkOut - max(checkIn, capturedDutyEnd)) / 60000))
-extraMinutes = min(afterDutyEndMinutes, max(0, workedMinutes - requiredWorkMinutes))
+extraMinutes = min(afterDutyEndMinutes, max(0, creditedWorkMinutes - requiredWorkMinutes))
 ```
 
 An 08:30-17:30 shift with a 30-minute unpaid break requires 510 net minutes;
@@ -61,15 +64,44 @@ all 61. Completion of regular net work and work after duty end are both required
 Pending, rejected, outdated, and unrequested overtime earns zero positive credit.
 An unchanged pending request remains Pending on that attendance day.
 
-The existing separate deductions remain: actual recorded lateness above five
-minutes subtracts 30 payable-overtime minutes, even after late approval. Completed
-version 2 work below its captured regular requirement subtracts the missing net
-minutes as well. Open attendance has no completed-day shortage. These deductions
-can make payable overtime negative, and late approval never waives them.
+Late deductions use the recorded late minutes after the fixed five-minute grace:
 
-Version 1 completed attendance and existing approvals retain their historical
-calculation, fixed 510-minute shortage target, and original 60-minute overtime
-eligibility. Known historical signed balances remain diagnostic facts; unknown
+| Recorded late minutes | Deduction without matching late approval |
+| --------------------- | ---------------------------------------- |
+| 0-5                   | 0 minutes                                |
+| 6-30                  | 30 minutes                               |
+| Above 30              | Actual late minutes                      |
+
+A matching approved late request waives the entire late deduction and credits
+regular work from scheduled start. For example, on an 08:30-17:30 shift with a
+30-minute break, an employee who arrives at 09:00 and leaves at 17:30 has eight
+actual net worked hours. Matching late approval adds 30 minutes of arrival
+credit, meeting the 8.5-hour regular target with no late or arrival-related
+shortage deduction. The actual 09:00 check-in remains visible.
+
+Completed version 2 days deduct any remaining shortage against their regular
+target after arrival credit. Leaving early can therefore still create a
+shortfall. Open attendance has no completed-day shortage. Deductions may make net
+payable overtime negative when they exceed separately approved overtime credit.
+Late approval itself grants no approved overtime, and extra time remains capped
+by actual completed work after duty end.
+
+Credited regular work also determines the effective half-day classification
+using the captured threshold. Approval can therefore make the effective status
+Present when the credited requirement is met, while `actualStatus` retains the
+original classification for audit.
+
+If late approval makes more than 60 extra minutes eligible after checkout, the
+employee can use **Request overtime** in My day, recent attendance, or history.
+This requires a reason and creates a separate Pending request; it grants no
+automatic overtime approval. A workday with any existing overtime request cannot
+create a second request or resize the original duration.
+
+Version 1 completed attendance retains its historical actual worked-time
+calculation and fixed 510-minute shortage target; existing overtime requests
+retain their original 60-minute eligibility and captured request facts. Current
+totals use the same tiered late deduction and matching-approval waiver policy.
+Known historical signed balances remain diagnostic facts; unknown
 completed schedules remain unknown. A legacy open row can establish version 2
 policy once at checkout using its original business date and available schedule.
 Late approval alone never grants overtime credit. Leave requests are disabled;
@@ -96,14 +128,15 @@ snapshot retain unknown overtime.
 
 The subsequent `20260927120000_signed_overtime` migration allows negative
 balances and recalculates completed records with a known scheduled end using the
-signed formula above. It preserves unknown historical balances, open attendance,
+signed formula applicable at that migration. It preserves unknown historical balances, open attendance,
 punches, and approval records. It remains part of the migration history.
 
 API changes:
 
 - `POST /api/attendance/late-reason`: adds optional boolean `requestApproval`.
 - `GET /api/admin/late-approvals`: bounded `page`, `pageSize`, and optional `status`.
-- `PATCH /api/admin/late-approvals/[id]`: accepts `status` and optional `reviewNote`.
+- `PATCH /api/admin/late-approvals/[id]`: accepts `status` and optional `reviewNote`. An explicit corrected approval also sends `currentAttendance: { checkInAt, scheduledStartAt, lateMinutes }` and requires a nonblank review note. The server compares those exact current facts before replacing the stale captured arrival facts.
+- Late-review DTOs include `matchesAttendance` and the current attendance scheduled start and derived late minutes for the original/current comparison.
 
 Existing role helpers, database sessions, same-origin checks, rate limits, and
 strict request validation apply. Submission rechecks attendance ownership and

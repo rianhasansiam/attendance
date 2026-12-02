@@ -12,6 +12,7 @@ import {
 } from "../src/modules/attendance/outcome";
 import {
   calculateCheckOut,
+  calculateCheckIn,
   getShiftWindow,
 } from "../src/modules/shifts/calculations";
 
@@ -64,6 +65,35 @@ test("required regular work is derived from each configured schedule and unpaid 
       resolveWorkingTimePolicy(checkInAt, scheduledEndAt, invalid),
     );
 });
+
+for (const configuredGrace of [0, 5, 15, 180]) {
+  test(`arrival always uses five minutes of grace despite legacy configuration ${configuredGrace}`, () => {
+    assert.deepEqual(
+      calculateCheckIn(
+        new Date(checkInAt.getTime() + 5 * 60_000),
+        checkInAt,
+        configuredGrace,
+      ),
+      { status: "PRESENT", lateMinutes: 0 },
+    );
+    assert.deepEqual(
+      calculateCheckIn(
+        new Date(checkInAt.getTime() + 5 * 60_000 + 1),
+        checkInAt,
+        configuredGrace,
+      ),
+      { status: "LATE", lateMinutes: 6 },
+    );
+    assert.deepEqual(
+      calculateCheckIn(
+        new Date(checkInAt.getTime() + 30 * 60_000 + 1),
+        checkInAt,
+        configuredGrace,
+      ),
+      { status: "LATE", lateMinutes: 31 },
+    );
+  });
+}
 
 for (const minutes of [0, 1, 29, 30, 45, 59, 60, 61, 75, 120]) {
   test(`${minutes} extra minutes: new rules require more than 60 and credit the full approved duration`, () => {
@@ -248,15 +278,19 @@ test("existing legacy approvals retain their original 60-minute eligibility", ()
 });
 
 test("approved extra credit is not reduced by the former actual-lateness offset", () => {
+  const actual = lateAttendance(30, checkout(105));
   const result = attendanceOutcome({
-    ...facts,
-    lateMinutes: 30,
-    overtimeRequest: request,
+    ...actual,
+    overtimeRequest: {
+      ...request,
+      checkInAt: actual.checkInAt,
+      checkOutAt: actual.checkOutAt,
+    },
   });
   assert.equal(result.approvedOvertimeMinutes, 75);
 });
 
-test("lateness keeps its fixed 30-minute deduction and shortage uses the captured regular target", () => {
+test("lateness uses at least 30 minutes and shortage uses the captured regular target", () => {
   assert.equal(
     countedOvertimeMinutes({
       approvedOvertimeMinutes: 75,
@@ -318,16 +352,264 @@ test("legacy shortage retains 510 minutes and open days have no shortage deducti
   );
 });
 
-test("excused lateness changes display status while retaining its payroll deduction", () => {
+test("matching approved lateness changes display status and waives its payroll penalty", () => {
+  const actual = lateAttendance(6);
   const result = attendanceOutcome({
-    ...facts,
-    status: "LATE",
-    lateMinutes: 6,
-    lateApproval: { status: "APPROVED", checkInAt, lateMinutes: 6 },
+    ...actual,
+    lateApproval: {
+      status: "APPROVED",
+      checkInAt: actual.checkInAt,
+      lateMinutes: 6,
+      scheduledStartAt: checkInAt,
+    },
   });
   assert.equal(result.status, "PRESENT");
   assert.equal(result.effectiveLateMinutes, 0);
+  assert.equal(result.payableOvertimeMinutes, 0);
+});
+
+for (const [lateMinutes, deduction] of [
+  [0, 0],
+  [1, 0],
+  [5, 0],
+  [6, 30],
+  [29, 30],
+  [30, 30],
+  [31, 31],
+  [40, 40],
+  [60, 60],
+] as const) {
+  test(`${lateMinutes} actual late minutes deducts ${deduction} when regular work is complete`, () => {
+    assert.equal(
+      countedOvertimeMinutes({
+        approvedOvertimeMinutes: 75,
+        lateMinutes,
+        completedWorkedMinutes: 510,
+        requiredWorkMinutes: 510,
+      }),
+      75 - deduction,
+    );
+  });
+}
+
+function lateAttendance(lateMinutes = 40, endsAt = scheduledEndAt) {
+  const actualArrival = new Date(checkInAt.getTime() + lateMinutes * 60_000);
+  return {
+    ...facts,
+    status: "LATE",
+    lateMinutes,
+    checkInAt: actualArrival,
+    checkOutAt: endsAt,
+    workedMinutes: Math.max(
+      0,
+      Math.floor((endsAt.getTime() - actualArrival.getTime()) / 60_000) -
+        policy.unpaidBreakMinutes,
+    ),
+  };
+}
+
+for (const status of ["PENDING", "REJECTED"] as const) {
+  test(`${status} late approval retains the actual-arrival shortage and tiered penalty`, () => {
+    const actual = lateAttendance();
+    const result = attendanceOutcome({
+      ...actual,
+      lateApproval: {
+        status,
+        checkInAt: actual.checkInAt,
+        lateMinutes: 40,
+        scheduledStartAt: checkInAt,
+      },
+    });
+    assert.equal(result.isExcusedLate, false);
+    assert.equal(result.status, "LATE");
+    assert.equal(result.workShortageMinutes, 40);
+    assert.equal(result.payableOvertimeMinutes, -80);
+  });
+}
+
+test("a matching approved late request credits the scheduled arrival without changing actual punches or work", () => {
+  const actual = lateAttendance();
+  const result = attendanceOutcome({
+    ...actual,
+    lateApproval: {
+      status: "APPROVED",
+      checkInAt: actual.checkInAt,
+      lateMinutes: 40,
+      scheduledStartAt: checkInAt,
+    },
+  });
+  assert.equal(result.isExcusedLate, true);
+  assert.equal(result.status, "PRESENT");
+  assert.equal(result.actualLateMinutes, 40);
+  assert.equal(result.regularWorkedMinutes, 510);
+  assert.equal(result.workShortageMinutes, 0);
+  assert.equal(result.payableOvertimeMinutes, 0);
+  assert.equal(result.creditedArrivalMinutes, 40);
+  assert.equal(result.creditedWorkMinutes, 510);
+  assert.equal(result.creditedStartAt?.getTime(), checkInAt.getTime());
+  assert.equal(actual.checkInAt.toISOString(), "2026-11-12T09:10:00.000Z");
+  assert.equal(actual.workedMinutes, 470);
+});
+
+test("known punches rederive actual lateness instead of trusting an old stored grace result", () => {
+  const actual = lateAttendance();
+  const result = attendanceOutcome({ ...actual, lateMinutes: 0 });
+  assert.equal(result.actualLateMinutes, 40);
+  assert.equal(result.effectiveLateMinutes, 40);
+  assert.equal(result.payableOvertimeMinutes, -80);
+  assert.equal(actual.lateMinutes, 40);
+});
+
+test("approved arrival credit reclassifies a physically short half-day while preserving its actual status", () => {
+  const actual = { ...lateAttendance(300), status: "HALF_DAY" };
+  const result = attendanceOutcome({
+    ...actual,
+    lateApproval: {
+      status: "APPROVED",
+      checkInAt: actual.checkInAt,
+      scheduledStartAt: checkInAt,
+      lateMinutes: 300,
+    },
+  });
+  assert.equal(actual.workedMinutes, 210);
+  assert.equal(result.actualStatus, "HALF_DAY");
+  assert.equal(result.status, "PRESENT");
+  assert.equal(result.creditedWorkMinutes, 510);
+  assert.equal(result.workShortageMinutes, 0);
+  assert.equal(result.payableOvertimeMinutes, 0);
+});
+
+test("stale late approvals cannot waive the actual penalty or shortage", () => {
+  const actual = lateAttendance();
+  for (const changed of [
+    { checkInAt: new Date(actual.checkInAt.getTime() + 1), lateMinutes: 40 },
+    { checkInAt: actual.checkInAt, lateMinutes: 39 },
+    {
+      checkInAt: actual.checkInAt,
+      lateMinutes: 40,
+      scheduledStartAt: new Date(checkInAt.getTime() + 60_000),
+    },
+  ]) {
+    const result = attendanceOutcome({
+      ...actual,
+      lateApproval: {
+        status: "APPROVED",
+        scheduledStartAt: checkInAt,
+        ...changed,
+      },
+    });
+    assert.equal(result.isExcusedLate, false);
+    assert.equal(result.workShortageMinutes, 40);
+    assert.equal(result.payableOvertimeMinutes, -80);
+  }
+});
+
+test("late approval removes only the arrival shortage and keeps an early-departure shortage", () => {
+  const actual = lateAttendance(
+    40,
+    new Date(scheduledEndAt.getTime() - 30 * 60_000),
+  );
+  const result = attendanceOutcome({
+    ...actual,
+    lateApproval: {
+      status: "APPROVED",
+      checkInAt: actual.checkInAt,
+      lateMinutes: 40,
+      scheduledStartAt: checkInAt,
+    },
+  });
+  assert.equal(actual.workedMinutes, 440);
+  assert.equal(result.regularWorkedMinutes, 480);
+  assert.equal(result.workShortageMinutes, 30);
   assert.equal(result.payableOvertimeMinutes, -30);
+});
+
+for (const status of ["PENDING", "APPROVED"] as const) {
+  test(`late approval after checkout preserves the existing ${status} overtime quantity`, () => {
+    const actual = lateAttendance(40, checkout(115));
+    const overtimeRequest = {
+      ...request,
+      status,
+      checkInAt: actual.checkInAt,
+      checkOutAt: actual.checkOutAt,
+      requestedMinutes: 75,
+    };
+    const result = attendanceOutcome({
+      ...actual,
+      lateApproval: {
+        status: "APPROVED",
+        checkInAt: actual.checkInAt,
+        lateMinutes: 40,
+        scheduledStartAt: checkInAt,
+      },
+      overtimeRequest,
+    });
+    assert.equal(result.overtimeApprovalMatchesAttendance, true);
+    assert.equal(result.requestedOvertimeMinutes, 75);
+    assert.equal(result.overtimeRequestStatus, status);
+    assert.equal(
+      result.approvedOvertimeMinutes,
+      status === "APPROVED" ? 75 : 0,
+    );
+    assert.equal(result.payableOvertimeMinutes, status === "APPROVED" ? 75 : 0);
+  });
+}
+
+test("late approval never creates overtime credit for an unrequested extra duration", () => {
+  const actual = lateAttendance(40, checkout(115));
+  const result = attendanceOutcome({
+    ...actual,
+    lateApproval: {
+      status: "APPROVED",
+      checkInAt: actual.checkInAt,
+      lateMinutes: 40,
+      scheduledStartAt: checkInAt,
+    },
+  });
+  assert.equal(result.requestedOvertimeMinutes, null);
+  assert.equal(result.overtimeRequestStatus, null);
+  assert.equal(result.approvedOvertimeMinutes, 0);
+  assert.equal(result.payableOvertimeMinutes, 0);
+});
+
+test("an overtime request frozen on credited arrival needs the matching approved late decision", () => {
+  const actual = lateAttendance(40, checkout(115));
+  const creditedRequest = {
+    ...request,
+    checkInAt: actual.checkInAt,
+    checkOutAt: actual.checkOutAt,
+    requestedMinutes: 115,
+    creditedStartAt: checkInAt,
+  };
+  for (const status of ["PENDING", "APPROVED", "REJECTED"] as const) {
+    const result = attendanceOutcome({
+      ...actual,
+      lateApproval: {
+        status,
+        checkInAt: actual.checkInAt,
+        scheduledStartAt: checkInAt,
+        lateMinutes: 40,
+      },
+      overtimeRequest: creditedRequest,
+    });
+    assert.equal(
+      result.approvedOvertimeMinutes,
+      status === "APPROVED" ? 115 : 0,
+    );
+  }
+});
+
+test("credited arrival never invents physical overtime after a check-in beyond duty end", () => {
+  assert.equal(
+    calculateEligibleOvertime(
+      checkout(90),
+      checkout(120),
+      scheduledEndAt,
+      policy,
+      checkInAt,
+    ),
+    30,
+  );
 });
 
 test("net-work half-day classification respects the captured threshold", () => {

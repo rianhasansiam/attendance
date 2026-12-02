@@ -1,7 +1,6 @@
 import type { z } from "zod";
 import type { reportFilterSchema } from "@/modules/management/validation";
 import { addCalendarDays } from "@/modules/shifts/calculations";
-import { countedOvertimeMinutes } from "@/modules/attendance/overtime-policy";
 import type { ReportRecord } from "./service";
 import { resolveLocale } from "@/i18n/config";
 import { createReportTranslator } from "./translations";
@@ -85,13 +84,7 @@ export async function attendanceReportPdf(
   for (const row of records) {
     worked += row.workedMinutes;
     if (row.overtimeMinutes === null) unknown++;
-    overtime += countedOvertimeMinutes({
-      approvedOvertimeMinutes: row.approvedOvertimeMinutes,
-      lateMinutes: row.lateMinutes,
-      completedWorkedMinutes:
-        row.checkInAt && row.checkOutAt ? row.workedMinutes : null,
-      requiredWorkMinutes: row.requiredWorkMinutes,
-    });
+    overtime += row.payableOvertimeMinutes;
   }
   const bytes = await createReportPdf({
     locale,
@@ -137,14 +130,18 @@ export async function attendanceReportPdf(
       const overtimeNote = row.overtimeRequestStatus
         ? `\n${t("attendance.requestedOvertime", { duration: duration(row.requestedOvertimeMinutes!) })}\n${t("attendance.overtimeRequest", { status: t(`approval.${row.overtimeRequestStatus}`) })}${row.overtimeApprovalMatchesAttendance ? "" : `\n${t("attendance.approvalMismatch")}`}`
         : "";
-      const netOvertime = countedOvertimeMinutes({
-        approvedOvertimeMinutes: row.approvedOvertimeMinutes,
-        lateMinutes: row.lateMinutes,
-        completedWorkedMinutes:
-          row.checkInAt && row.checkOutAt ? row.workedMinutes : null,
-        requiredWorkMinutes: row.requiredWorkMinutes,
-      });
+      const netOvertime = row.payableOvertimeMinutes;
       const workDetails = [duration(row.workedMinutes)];
+      if (row.creditedArrivalMinutes > 0) {
+        workDetails.push(
+          t("attendance.creditedWork", {
+            duration: duration(row.creditedWorkMinutes),
+          }),
+          t("attendance.creditedArrival", {
+            duration: duration(row.creditedArrivalMinutes),
+          }),
+        );
+      }
       if (row.requiredWorkMinutes != null) {
         workDetails.push(
           t("attendance.regularWork", {

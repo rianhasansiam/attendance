@@ -2,6 +2,7 @@ import { calculateOvertime } from "@/modules/shifts/calculations";
 import {
   calculateEligibleOvertime,
   calculateWorkedMinutes,
+  calculateRecordedLateMinutes,
   countedOvertimeMinutes,
   MINIMUM_ELIGIBLE_OVERTIME_MINUTES,
 } from "./overtime-policy";
@@ -10,11 +11,13 @@ type ApprovalStatus = "PENDING" | "APPROVED" | "REJECTED";
 type AttendanceFacts = {
   checkInAt: Date | null;
   lateMinutes: number;
+  scheduledStartAt?: Date | null;
 };
 type ApprovalFacts = {
   status: ApprovalStatus;
   checkInAt: Date;
   lateMinutes: number;
+  scheduledStartAt?: Date | null;
 };
 type OvertimeAttendanceFacts = {
   checkInAt: Date | null;
@@ -23,6 +26,9 @@ type OvertimeAttendanceFacts = {
   ruleVersion?: number;
   requiredWorkMinutes?: number | null;
   unpaidBreakMinutes?: number | null;
+  lateMinutes?: number;
+  scheduledStartAt?: Date | null;
+  lateApproval?: ApprovalFacts | null;
 };
 type OvertimeRequestFacts = {
   id?: string;
@@ -35,6 +41,7 @@ type OvertimeRequestFacts = {
   ruleVersion?: number;
   requiredWorkMinutes?: number | null;
   unpaidBreakMinutes?: number | null;
+  creditedStartAt?: Date | null;
 };
 
 /** Corrected attendance cannot use an approval for different captured facts. */
@@ -49,6 +56,7 @@ export function overtimeRequestMatchesAttendance(
     | "ruleVersion"
     | "requiredWorkMinutes"
     | "unpaidBreakMinutes"
+    | "creditedStartAt"
   >,
 ): boolean {
   const version = request.ruleVersion ?? 1;
@@ -61,6 +69,24 @@ export function overtimeRequestMatchesAttendance(
           unpaidBreakMinutes: request.unpaidBreakMinutes,
         }
       : undefined;
+  const creditedStartAt = request.creditedStartAt ?? attendance.checkInAt;
+  if (
+    !attendance.checkInAt ||
+    !creditedStartAt ||
+    creditedStartAt > attendance.checkInAt
+  )
+    return false;
+  if (creditedStartAt < attendance.checkInAt) {
+    const arrival = attendanceArrival({
+      ...attendance,
+      lateMinutes: attendance.lateMinutes ?? 0,
+    });
+    if (
+      !arrival.isExcusedLate ||
+      arrival.creditedStartAt?.getTime() !== creditedStartAt.getTime()
+    )
+      return false;
+  }
   return Boolean(
     version === (attendance.ruleVersion ?? 1) &&
     (version === 1 ||
@@ -83,6 +109,7 @@ export function overtimeRequestMatchesAttendance(
         attendance.checkOutAt,
         attendance.scheduledEndAt,
         policy,
+        creditedStartAt,
       ),
   );
 }
@@ -90,13 +117,52 @@ export function overtimeRequestMatchesAttendance(
 /** An approval applies only to the attendance facts the reviewer approved. */
 export function approvalMatchesAttendance(
   attendance: AttendanceFacts,
-  approval: Pick<ApprovalFacts, "checkInAt" | "lateMinutes">,
+  approval: Pick<
+    ApprovalFacts,
+    "checkInAt" | "lateMinutes" | "scheduledStartAt"
+  >,
 ) {
   return (
     attendance.checkInAt !== null &&
     attendance.checkInAt.getTime() === approval.checkInAt.getTime() &&
-    attendance.lateMinutes === approval.lateMinutes
+    calculateRecordedLateMinutes(
+      attendance.checkInAt,
+      attendance.scheduledStartAt,
+      attendance.lateMinutes,
+    ) === approval.lateMinutes &&
+    (approval.scheduledStartAt === undefined ||
+      attendance.scheduledStartAt === undefined ||
+      (attendance.scheduledStartAt?.getTime() ?? null) ===
+        (approval.scheduledStartAt?.getTime() ?? null))
   );
+}
+
+/** A late approval credits the scheduled arrival without rewriting its punch. */
+export function attendanceArrival(
+  record: AttendanceFacts & { lateApproval?: ApprovalFacts | null },
+) {
+  const actualLateMinutes = calculateRecordedLateMinutes(
+    record.checkInAt,
+    record.scheduledStartAt,
+    record.lateMinutes,
+  );
+  const isExcusedLate = Boolean(
+    actualLateMinutes > 0 &&
+    record.lateApproval?.status === "APPROVED" &&
+    approvalMatchesAttendance(record, record.lateApproval),
+  );
+  const creditedStartAt =
+    isExcusedLate && record.checkInAt
+      ? (record.scheduledStartAt ??
+        record.lateApproval?.scheduledStartAt ??
+        new Date(record.checkInAt.getTime() - actualLateMinutes * 60_000))
+      : record.checkInAt;
+  return {
+    actualLateMinutes,
+    effectiveLateMinutes: isExcusedLate ? 0 : actualLateMinutes,
+    isExcusedLate,
+    creditedStartAt,
+  };
 }
 
 export type AttendanceOutcomeInput<Status extends string = string> = {
@@ -133,11 +199,8 @@ export function attendanceOutcome<Status extends string>(
         }
       : undefined;
   const approval = record.lateApproval;
-  const isExcusedLate = Boolean(
-    record.lateMinutes > 0 &&
-    approval?.status === "APPROVED" &&
-    approvalMatchesAttendance(record, approval),
-  );
+  const arrival = attendanceArrival(record);
+  const { isExcusedLate } = arrival;
   const overtime =
     record.checkInAt && record.checkOutAt && record.scheduledEndAt
       ? calculateOvertime(
@@ -165,6 +228,41 @@ export function attendanceOutcome<Status extends string>(
       ? calculateWorkedMinutes(record.checkInAt, record.checkOutAt, policy)
       : 0);
   const complete = Boolean(record.checkInAt && record.checkOutAt);
+  const creditedWorkMinutes =
+    complete && isExcusedLate && arrival.creditedStartAt
+      ? calculateWorkedMinutes(
+          arrival.creditedStartAt,
+          record.checkOutAt!,
+          policy,
+        )
+      : worked;
+  const creditedArrivalMinutes = isExcusedLate
+    ? complete
+      ? Math.max(0, creditedWorkMinutes - worked)
+      : arrival.actualLateMinutes
+    : 0;
+  const extraWorkedMinutes = complete
+    ? calculateEligibleOvertime(
+        record.checkInAt!,
+        record.checkOutAt!,
+        record.scheduledEndAt,
+        policy,
+        arrival.creditedStartAt,
+      )
+    : overtime.rawOvertimeMinutes;
+  const effectiveStatus = isExcusedLate
+    ? complete && record.halfDayThresholdMinutes != null
+      ? creditedWorkMinutes < record.halfDayThresholdMinutes
+        ? ("HALF_DAY" as const)
+        : ("PRESENT" as const)
+      : record.status === "LATE"
+        ? ("PRESENT" as const)
+        : record.status
+    : ["PRESENT", "LATE"].includes(record.status)
+      ? arrival.actualLateMinutes > 0
+        ? ("LATE" as const)
+        : ("PRESENT" as const)
+      : record.status;
   const staleAfter = record.scheduledEndAt
     ? record.scheduledEndAt.getTime() + 12 * 60 * 60_000
     : (record.checkInAt?.getTime() ?? now.getTime()) + 24 * 60 * 60_000;
@@ -175,13 +273,16 @@ export function attendanceOutcome<Status extends string>(
     requiredWorkMinutes: policy?.requiredWorkMinutes ?? null,
     unpaidBreakMinutes: policy?.unpaidBreakMinutes ?? null,
     timezone: record.shiftTimezone ?? record.shift?.timezone ?? null,
+    creditedStartAt: arrival.creditedStartAt,
+    creditedWorkMinutes,
+    creditedArrivalMinutes,
     regularWorkedMinutes: policy
-      ? Math.min(worked, policy.requiredWorkMinutes)
+      ? Math.min(creditedWorkMinutes, policy.requiredWorkMinutes)
       : null,
-    extraWorkedMinutes: overtime.rawOvertimeMinutes,
+    extraWorkedMinutes,
     workShortageMinutes:
       complete && policy
-        ? Math.max(0, policy.requiredWorkMinutes - worked)
+        ? Math.max(0, policy.requiredWorkMinutes - creditedWorkMinutes)
         : null,
     attendanceState: complete
       ? ("COMPLETE" as const)
@@ -194,17 +295,15 @@ export function attendanceOutcome<Status extends string>(
           : ("NOT_CHECKED_IN" as const),
     payableOvertimeMinutes: countedOvertimeMinutes({
       approvedOvertimeMinutes,
-      lateMinutes: record.lateMinutes,
-      completedWorkedMinutes: complete ? worked : null,
+      lateMinutes: arrival.effectiveLateMinutes,
+      completedWorkedMinutes: complete ? creditedWorkMinutes : null,
       requiredWorkMinutes: policy?.requiredWorkMinutes,
     }),
-    status:
-      isExcusedLate && record.status === "LATE"
-        ? ("PRESENT" as const)
-        : record.status,
+    status: effectiveStatus,
     actualStatus: record.status,
-    actualLateMinutes: record.lateMinutes,
-    effectiveLateMinutes: isExcusedLate ? 0 : record.lateMinutes,
+    lateMinutes: arrival.actualLateMinutes,
+    actualLateMinutes: arrival.actualLateMinutes,
+    effectiveLateMinutes: arrival.effectiveLateMinutes,
     isExcusedLate,
     lateApprovalStatus: approval?.status ?? null,
     requestedOvertimeMinutes: request?.requestedMinutes ?? null,

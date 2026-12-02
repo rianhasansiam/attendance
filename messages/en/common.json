@@ -17,7 +17,7 @@
   "duration": "{sign}{hours}h {minutes}m",
   "actualStatus": "Actual status: {status}",
   "lateApproval": "Late approval:",
-  "excusedLate": "Arrival excused · actual time retained",
+  "excusedLate": "Late deduction waived · regular work counts from scheduled start",
   "approvalMismatch": "Approval no longer matches attendance",
   "lateStillCounted": "Approval no longer matches attendance · late still counted",
   "deleted": "deleted info",
@@ -85,8 +85,8 @@
     "scheduleUnknown": "Historical schedule unavailable",
     "regularTarget": "Regular target: {duration}",
     "unpaidBreak": "Unpaid break: {duration}",
-    "totalWorked": "Worked: {duration}",
-    "regularWorked": "Regular: {duration}",
+    "totalWorked": "Actual worked: {duration}",
+    "regularWorked": "Regular credit: {duration}",
     "extraWorked": "Extra: {duration}",
     "shortage": "Shortfall: {duration}",
     "netPayable": "Net payable: {duration}",
@@ -97,7 +97,10 @@
     "actualLate": "Actual late: {minutes, number} min",
     "reason": "View late reason",
     "checkIn": "In",
-    "checkOut": "Out"
+    "checkOut": "Out",
+    "creditedWork": "Credited work: {duration}",
+    "creditedArrival": "Excused arrival credit: +{duration}",
+    "creditedStart": "Regular work counts from scheduled start; actual punches are retained."
   },
   "errors": {
     "REQUEST_FAILED": "Unable to complete the request. Please try again.",
@@ -186,8 +189,10 @@
     "VERIFICATION_UNAVAILABLE": "Verification requirements are unavailable. Please try again.",
     "OVERTIME_REASON_REQUIRED": "Provide an overtime reason before checking out.",
     "OVERTIME_ALREADY_REVIEWED": "This overtime request has already been reviewed. Refresh the list.",
-    "OVERTIME_ALREADY_REQUESTED": "This attendance already has an overtime request. Ask a super administrator to review the corrected attendance.",
-    "LEAVE_REQUESTS_DISABLED": "Leave requests are no longer available. Contact your administrator about attendance adjustments."
+    "OVERTIME_ALREADY_REQUESTED": "This workday already has an overtime request. Refresh to view its decision.",
+    "LEAVE_REQUESTS_DISABLED": "Leave requests are no longer available. Contact your administrator about attendance adjustments.",
+    "ATTENDANCE_INCOMPLETE": "Check in and check out before requesting overtime.",
+    "OVERTIME_NOT_ELIGIBLE": "This workday has no eligible extra time for a new request. Refresh attendance."
   },
   "confirm": "Confirm",
   "validation": {

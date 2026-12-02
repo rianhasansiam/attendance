@@ -503,6 +503,13 @@ export function OvertimeRequestsWorkspace() {
                 <dt>{t("columns.checkIn")}</dt>
                 <dd>{timestamp(reviewing.checkInAt, timezone)}</dd>
               </div>
+              {reviewing.creditedStartAt &&
+                reviewing.creditedStartAt !== reviewing.checkInAt && (
+                  <div className={styles.summaryItem}>
+                    <dt>{t("overtimeRequests.creditedStart")}</dt>
+                    <dd>{timestamp(reviewing.creditedStartAt, timezone)}</dd>
+                  </div>
+                )}
               <div className={styles.summaryItem}>
                 <dt>{t("columns.checkOut")}</dt>
                 <dd>{timestamp(reviewing.checkOutAt, timezone)}</dd>

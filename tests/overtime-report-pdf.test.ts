@@ -6,7 +6,9 @@ import type { ReportRecord } from "../src/modules/reports/service";
 import type { PdfReport } from "../src/modules/reports/pdf";
 
 const now = new Date("2026-11-13T00:00:00Z");
-function fixture(): ReportRecord {
+function fixture(
+  approvalStatus: "PENDING" | "APPROVED" | "REJECTED" = "PENDING",
+): ReportRecord {
   const shift = {
     id: "shift",
     name: "Current shift",
@@ -28,8 +30,8 @@ function fixture(): ReportRecord {
   const record = {
     id: "attendance",
     attendanceDate: new Date("2026-11-12T00:00:00Z"),
-    checkInAt: new Date("2026-11-12T09:00:00Z"),
-    checkOutAt: new Date("2026-11-12T17:00:00Z"),
+    checkInAt: new Date("2026-11-12T09:40:00Z"),
+    checkOutAt: new Date("2026-11-12T17:30:00Z"),
     scheduledStartAt: new Date("2026-11-12T09:00:00Z"),
     scheduledEndAt: new Date("2026-11-12T17:30:00Z"),
     ruleVersion: 2,
@@ -37,15 +39,16 @@ function fixture(): ReportRecord {
     unpaidBreakMinutes: 60,
     halfDayThresholdMinutes: 240,
     shiftTimezone: "Asia/Dhaka",
-    lateMinutes: 6,
+    lateMinutes: 40,
     lateReason: "Traffic delay reviewed by the administrator.",
-    workedMinutes: 420,
+    workedMinutes: 410,
     overtimeMinutes: 0,
     status: "LATE" as const,
     lateApproval: {
-      status: "APPROVED" as const,
-      checkInAt: new Date("2026-11-12T09:00:00Z"),
-      lateMinutes: 6,
+      status: approvalStatus,
+      checkInAt: new Date("2026-11-12T09:40:00Z"),
+      lateMinutes: 40,
+      scheduledStartAt: new Date("2026-11-12T09:00:00Z"),
     },
     overtimeRequest: null,
     shift,
@@ -112,22 +115,52 @@ for (const locale of ["en", "zh-CN"] as const) {
     assert.equal(render.mock.callCount(), 1);
     const report = render.mock.calls[0].arguments[0];
     assert.equal(report.locale, locale);
-    assert.match(report.summary[2].value, /-1/);
+    assert.match(report.summary[2].value, /-80/);
     // The immutable timezone wins over a later change to the live shift's UTC timezone.
-    assert.match(report.rows[0][3], /15:00/);
-    assert.match(report.rows[0][4], /23:00/);
+    assert.match(report.rows[0][3], /15:40/);
+    assert.match(report.rows[0][4], /23:30/);
     assert.match(report.rows[0][5], /7/);
     assert.match(report.rows[0][5], /30/);
     assert.match(report.rows[0][6], /-1/);
-    assert.equal(report.rows[0][7], "6");
+    assert.equal(report.rows[0][7], "40");
     assert.match(
       report.rows[0][8],
-      locale === "en" ? /Excused late/ : /迟到已获批准/,
+      locale === "en" ? /Late approval: pending/ : /迟到审批：待审批/,
     );
     assert.ok(report.footerNote);
     assert.match(
       report.footerNote,
-      locale === "en" ? /captured required regular work/ : /保存的正常工作目标/,
+      locale === "en" ? /regular work/ : /正常工时/,
+    );
+  });
+
+  test(`${locale} attendance PDF does not reapply actual lateness to an approved late request`, async () => {
+    const row = fixture("APPROVED");
+    await attendanceReportPdf(
+      [row],
+      {
+        from: "2026-11-12",
+        to: "2026-11-12",
+        format: "pdf",
+        page: 1,
+        pageSize: 25,
+      },
+      now,
+      locale,
+    );
+    const report = render.mock.calls[0].arguments[0];
+    assert.equal(row.workedMinutes, 410);
+    assert.equal(row.payableOvertimeMinutes, 0);
+    assert.match(report.summary[2].value, /[（(]0 /);
+    assert.match(report.rows[0][3], /15:40/);
+    assert.equal(report.rows[0][7], "40");
+    assert.match(
+      report.rows[0][8],
+      locale === "en" ? /Late deduction waived/ : /免除迟到扣减/,
+    );
+    assert.match(
+      report.rows[0][5],
+      locale === "en" ? /Credited work/ : /计入工时/,
     );
   });
 }

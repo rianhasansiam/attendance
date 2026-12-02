@@ -12,6 +12,10 @@ export type AttendanceRecord = {
   regularWorkedMinutes?: number | null;
   extraWorkedMinutes?: number | null;
   workShortageMinutes?: number | null;
+  creditedWorkMinutes?: number;
+  creditedArrivalMinutes?: number;
+  creditedStartAt?: string | null;
+  ruleVersion?: number;
   payableOvertimeMinutes?: number;
   attendanceState?:
     | "NOT_CHECKED_IN"
@@ -62,6 +66,9 @@ export type CheckoutPreview = {
   workedMinutes?: number;
   regularWorkedMinutes?: number;
   workShortageMinutes?: number;
+  creditedWorkMinutes?: number;
+  creditedArrivalMinutes?: number;
+  creditedStartAt?: string | null;
 };
 
 export type OvertimeRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
@@ -73,6 +80,7 @@ export type OvertimeRequest = {
   ruleVersion?: number;
   requiredWorkMinutes?: number | null;
   unpaidBreakMinutes?: number | null;
+  creditedStartAt?: string | null;
   checkInAt: string;
   scheduledEndAt: string;
   checkOutAt: string;
@@ -172,6 +180,7 @@ export type LateApprovalRequest = {
   id: string;
   attendanceId: string;
   status: LateApprovalStatus;
+  matchesAttendance?: boolean;
   reason: string;
   lateMinutes: number;
   checkInAt: string;
@@ -184,6 +193,7 @@ export type LateApprovalRequest = {
     id: string;
     attendanceDate: string;
     checkInAt: string | null;
+    scheduledStartAt?: string | null;
     lateMinutes: number;
     employee: {
       id: string;

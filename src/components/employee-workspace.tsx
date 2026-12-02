@@ -88,6 +88,11 @@ import type {
   CheckoutPreview,
 } from "@/store/features/attendance/contracts";
 import attendanceStyles from "./attendance-workspace.module.css";
+import {
+  canRequestOvertime,
+  PostCheckoutOvertimeButton,
+  usePostCheckoutOvertime,
+} from "./post-checkout-overtime";
 
 type AttendanceAttempt = {
   controller: AbortController;
@@ -133,6 +138,7 @@ function useAttendanceColumns() {
 }
 export function EmployeeDashboard() {
   const attendanceColumns = useAttendanceColumns();
+  const postCheckout = usePostCheckoutOvertime();
   const t = useTranslations("employee");
   const locale = useLocale();
   const dispatch = useAppDispatch();
@@ -475,6 +481,8 @@ export function EmployeeDashboard() {
         action={<Refresh onClick={() => void refreshDay()} />}
       />
       <ErrorNotice message={error || actionError} />
+      {postCheckout.feedback}
+      {postCheckout.dialog}
       {data.shiftPolicyConfigured === false && (
         <Notice>{t("dashboard.shiftNeedsSetup")}</Notice>
       )}
@@ -688,6 +696,16 @@ export function EmployeeDashboard() {
           <p className={attendanceStyles.note}>
             {t("dashboard.netOvertimeHint")}
           </p>
+          {today && canRequestOvertime(today) && (
+            <div className={attendanceStyles.formFooter}>
+              <p className={attendanceStyles.note}>{t("postCheckout.hint")}</p>
+              <PostCheckoutOvertimeButton
+                record={today}
+                open={postCheckout.open}
+                disabled={postCheckout.busy || isFetching}
+              />
+            </div>
+          )}
         </div>
       </section>
       <div className="stats-grid">
@@ -745,6 +763,17 @@ export function EmployeeDashboard() {
           rows={data.recent || []}
           columns={attendanceColumns}
           compactCards
+          actions={
+            (data.recent || []).some(canRequestOvertime)
+              ? (row) => (
+                  <PostCheckoutOvertimeButton
+                    record={row}
+                    open={postCheckout.open}
+                    disabled={postCheckout.busy || isFetching}
+                  />
+                )
+              : undefined
+          }
         />
       </section>
     </>
@@ -774,6 +803,7 @@ function Verification({
 }
 export function EmployeeHistory() {
   const attendanceColumns = useAttendanceColumns();
+  const postCheckout = usePostCheckoutOvertime();
   const t = useTranslations("employee");
   const { params, update } = useUrlFilters();
   const from = params.get("from") || "";
@@ -795,6 +825,8 @@ export function EmployeeHistory() {
         action={<Refresh onClick={refresh} />}
       />
       <ErrorNotice message={error} />
+      {postCheckout.feedback}
+      {postCheckout.dialog}
       {isFetching && data && (
         <p className="muted" role="status">
           {t("history.refreshing")}
@@ -833,7 +865,22 @@ export function EmployeeHistory() {
         {loading ? (
           <Loading />
         ) : (
-          <Table rows={items(data)} columns={attendanceColumns} compactCards />
+          <Table
+            rows={items(data)}
+            columns={attendanceColumns}
+            compactCards
+            actions={
+              items(data).some(canRequestOvertime)
+                ? (row) => (
+                    <PostCheckoutOvertimeButton
+                      record={row}
+                      open={postCheckout.open}
+                      disabled={postCheckout.busy || isFetching}
+                    />
+                  )
+                : undefined
+            }
+          />
         )}
         <Pagination
           page={page}

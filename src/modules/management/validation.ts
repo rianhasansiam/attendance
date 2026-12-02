@@ -146,7 +146,7 @@ export const shiftSchema = z
     endTime: clockTime,
     officeId: idSchema.nullable().optional(),
     unpaidBreakMinutes: z.number().int().min(0).max(1439).default(30),
-    graceMinutes: z.number().int().min(0).max(180).default(15),
+    graceMinutes: z.literal(5).default(5),
     halfDayThreshold: z.number().int().min(1).max(1440).default(240),
     timezone: timezoneSchema,
     active: z.boolean().default(true),

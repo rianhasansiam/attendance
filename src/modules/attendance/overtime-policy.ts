@@ -1,7 +1,21 @@
 export const MINIMUM_ELIGIBLE_OVERTIME_MINUTES = 60;
+export const ARRIVAL_GRACE_MINUTES = 5;
 const LATE_OVERTIME_DEDUCTION_THRESHOLD_MINUTES = 5;
 const LATE_OVERTIME_DEDUCTION_MINUTES = 30;
 const REQUIRED_WORKDAY_MINUTES = 510;
+
+/** Use captured clocks when available; retain known minutes for legacy rows. */
+export function calculateRecordedLateMinutes(
+  checkInAt: Date | null,
+  scheduledStartAt: Date | null | undefined,
+  fallback = 0,
+) {
+  if (checkInAt && scheduledStartAt) {
+    const delay = (checkInAt.getTime() - scheduledStartAt.getTime()) / 60_000;
+    return delay > ARRIVAL_GRACE_MINUTES ? Math.ceil(delay) : 0;
+  }
+  return fallback > ARRIVAL_GRACE_MINUTES ? fallback : 0;
+}
 
 export type WorkingTimePolicy = {
   requiredWorkMinutes: number;
@@ -49,6 +63,7 @@ export function calculateEligibleOvertime(
   checkOutAt: Date,
   scheduledEndAt: Date | null | undefined,
   policy?: WorkingTimePolicy,
+  creditedStartAt?: Date | null,
 ): number | null {
   if (!scheduledEndAt) return null;
   const startsAt = checkInAt.getTime();
@@ -76,13 +91,13 @@ export function calculateEligibleOvertime(
     afterEnd,
     Math.max(
       0,
-      calculateWorkedMinutes(checkInAt, checkOutAt, policy) -
+      calculateWorkedMinutes(creditedStartAt ?? checkInAt, checkOutAt, policy) -
         policy.requiredWorkMinutes,
     ),
   );
 }
 
-/** Official credit is approval-derived; attendance deductions remain independent. */
+/** Pass effective lateness and credited work from the shared attendance outcome. */
 export function countedOvertimeMinutes({
   approvedOvertimeMinutes,
   lateMinutes = 0,
@@ -96,7 +111,7 @@ export function countedOvertimeMinutes({
 }): number {
   const deduction =
     lateMinutes > LATE_OVERTIME_DEDUCTION_THRESHOLD_MINUTES
-      ? LATE_OVERTIME_DEDUCTION_MINUTES
+      ? Math.max(LATE_OVERTIME_DEDUCTION_MINUTES, lateMinutes)
       : 0;
   const workdayShortage =
     completedWorkedMinutes == null

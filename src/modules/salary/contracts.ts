@@ -195,6 +195,9 @@ export type SalaryAttendanceDTO = {
   checkInAt: string | null;
   checkOutAt: string | null;
   workedMinutes: number;
+  creditedWorkMinutes?: number;
+  creditedArrivalMinutes?: number;
+  creditedStartAt?: string | null;
   requiredWorkMinutes?: number | null;
   unpaidBreakMinutes?: number | null;
   regularWorkedMinutes?: number | null;

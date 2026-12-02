@@ -56,7 +56,12 @@ export function CredentialsForm() {
   }
 
   return (
-    <form className="auth-form" onSubmit={submit} aria-busy={pending}>
+    <form
+      method="post"
+      className="auth-form"
+      onSubmit={submit}
+      aria-busy={pending}
+    >
       <ErrorNotice message={error} />
       <div className="field">
         <label htmlFor="login-email">{t("email")}</label>

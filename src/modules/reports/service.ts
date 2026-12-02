@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { authorizeRole } from "@/modules/auth/authorization";
 import { attendanceOutcome } from "@/modules/attendance/outcome";
-import { countedOvertimeMinutes } from "@/modules/attendance/overtime-policy";
+import { ARRIVAL_GRACE_MINUTES } from "@/modules/attendance/overtime-policy";
 import type { Actor } from "@/modules/management/permissions";
 import { DomainError } from "@/lib/errors";
 import { DELETED_INFO } from "@/lib/deleted-info";
@@ -20,6 +20,7 @@ const lateApprovalSelect = {
   status: true,
   checkInAt: true,
   lateMinutes: true,
+  scheduledStartAt: true,
 } satisfies Prisma.LateApprovalRequestSelect;
 const overtimeRequestSelect = {
   id: true,
@@ -32,6 +33,7 @@ const overtimeRequestSelect = {
   ruleVersion: true,
   requiredWorkMinutes: true,
   unpaidBreakMinutes: true,
+  creditedStartAt: true,
 } satisfies Prisma.OvertimeRequestSelect;
 const officeSelect = {
   id: true,
@@ -156,7 +158,6 @@ function sanitizedRecord(
     checkOutAt: record.checkOutAt,
     halfDayThresholdMinutes: record.halfDayThresholdMinutes,
     shiftTimezone: record.shiftTimezone,
-    lateMinutes: record.lateMinutes,
     lateReason: record.lateReason,
     workedMinutes: record.workedMinutes,
     ...attendanceOutcome(record, now),
@@ -415,7 +416,7 @@ async function reportEntries(
         status = "WEEKEND";
       if (
         status === "ABSENT" &&
-        window.startsAt.valueOf() + assignment.shift.graceMinutes * 60000 >=
+        window.startsAt.valueOf() + ARRIVAL_GRACE_MINUTES * 60000 >=
           now.valueOf()
       )
         continue;
@@ -649,15 +650,7 @@ export async function getReport(actor: Actor, filters: Filters, locale = "en") {
         ? entry.record
         : attendanceOutcome(entry.record);
       if (outcome.overtimeMinutes === null) summary.unknownOvertimeRecords++;
-      summary.overtimeMinutes += countedOvertimeMinutes({
-        approvedOvertimeMinutes: outcome.approvedOvertimeMinutes,
-        lateMinutes: entry.record.lateMinutes,
-        completedWorkedMinutes:
-          entry.record.checkInAt && entry.record.checkOutAt
-            ? entry.record.workedMinutes
-            : null,
-        requiredWorkMinutes: entry.record.requiredWorkMinutes,
-      });
+      summary.overtimeMinutes += outcome.payableOvertimeMinutes;
     }
     return {
       items: await hydrateEntries(

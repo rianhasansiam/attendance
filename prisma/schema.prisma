@@ -223,7 +223,7 @@ model Shift {
   endTime String
   officeId String?
   unpaidBreakMinutes Int @default(30)
-  graceMinutes Int @default(15)
+  graceMinutes Int @default(5)
   halfDayThreshold Int @default(240)
   timezone String @default("UTC")
   active Boolean @default(true)
@@ -356,6 +356,8 @@ model OvertimeRequest {
   ruleVersion Int @default(2)
   requiredWorkMinutes Int?
   unpaidBreakMinutes Int?
+  /// Frozen start used for regular-work credit; null retains the actual arrival.
+  creditedStartAt DateTime?
   reason String @db.VarChar(1000)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

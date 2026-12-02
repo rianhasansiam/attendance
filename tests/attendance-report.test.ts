@@ -80,7 +80,12 @@ function attendance() {
     lateReason: null,
     workedMinutes: 0,
     overtimeMinutes: 0,
-    lateApproval: null,
+    lateApproval: null as {
+      status: "PENDING" | "APPROVED" | "REJECTED";
+      checkInAt: Date;
+      lateMinutes: number;
+      scheduledStartAt: Date | null;
+    } | null,
     overtimeRequest: null,
     employee: employee(),
     office,
@@ -90,6 +95,8 @@ function attendance() {
 let records = [attendance()];
 let employees = [employee()];
 let hydratedWorkTarget: number | undefined;
+let hydratedLateApproval:
+  ReturnType<typeof attendance>["lateApproval"] | undefined;
 const findAttendance = mock.fn(
   async ({ where }: Prisma.AttendanceFindManyArgs) => {
     const ids = typeof where?.id === "object" ? where.id.in : undefined;
@@ -99,6 +106,10 @@ const findAttendance = mock.fn(
         .map((record) => ({
           ...record,
           requiredWorkMinutes: hydratedWorkTarget ?? record.requiredWorkMinutes,
+          lateApproval:
+            hydratedLateApproval === undefined
+              ? record.lateApproval
+              : hydratedLateApproval,
         }));
     const employeeIds =
       where?.employeeId && typeof where.employeeId === "object"
@@ -140,6 +151,7 @@ beforeEach(() => {
   employees = [employee()];
   findAttendance.mock.resetCalls();
   hydratedWorkTarget = undefined;
+  hydratedLateApproval = undefined;
 });
 after(() => mock.restoreAll());
 
@@ -244,6 +256,22 @@ test("an office filter still derives a genuinely missing day for a transferred e
   assert.equal(rows[0].office.id, "new-office");
 });
 
+test("derived absence uses fixed five-minute grace rather than the legacy shift setting", async () => {
+  records = [];
+  employees[0].shifts[0].shift.graceMinutes = 15;
+  assert.deepEqual(
+    await reportRecords(actor, filters, new Date("2026-11-12T09:05:00Z")),
+    [],
+  );
+  const rows = await reportRecords(
+    actor,
+    filters,
+    new Date("2026-11-12T09:05:00.001Z"),
+  );
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "ABSENT");
+});
+
 test("report totals use the captured regular target instead of a fixed 510 minutes", async () => {
   records[0] = {
     ...records[0],
@@ -280,4 +308,68 @@ test("hydration retains the captured work target used for report totals", async 
   assert.equal(result.summary.overtimeMinutes, 0);
   assert.equal(result.items[0].requiredWorkMinutes, 450);
   assert.equal(result.items[0].payableOvertimeMinutes, 0);
+});
+
+function lateRecord(status: "PENDING" | "APPROVED" | "REJECTED") {
+  const actualArrival = new Date("2026-11-12T09:40:00Z");
+  return {
+    ...attendance(),
+    status: "LATE",
+    checkInAt: actualArrival,
+    checkOutAt: new Date("2026-11-12T17:30:00Z"),
+    scheduledEndAt: new Date("2026-11-12T17:30:00Z"),
+    ruleVersion: 2,
+    requiredWorkMinutes: 450,
+    unpaidBreakMinutes: 60,
+    halfDayThresholdMinutes: 240,
+    shiftTimezone: "UTC",
+    lateMinutes: 40,
+    workedMinutes: 410,
+    lateApproval: {
+      status,
+      checkInAt: actualArrival,
+      lateMinutes: 40,
+      scheduledStartAt: new Date("2026-11-12T09:00:00Z"),
+    },
+  };
+}
+
+for (const status of ["PENDING", "APPROVED", "REJECTED"] as const) {
+  test(`JSON report uses the centralized ${status} late-approval outcome for rows and totals`, async () => {
+    records = [lateRecord(status)];
+    const result = await getReport(actor, filters);
+    assert.ok("summary" in result);
+    const expected = status === "APPROVED" ? 0 : -80;
+    assert.equal(result.summary.overtimeMinutes, expected);
+    assert.equal(result.items[0].payableOvertimeMinutes, expected);
+    assert.equal(result.items[0].workedMinutes, 410);
+    assert.equal(result.items[0].lateMinutes, 40);
+    assert.equal(
+      result.items[0].regularWorkedMinutes,
+      status === "APPROVED" ? 450 : 410,
+    );
+    assert.equal(
+      result.items[0].workShortageMinutes,
+      status === "APPROVED" ? 0 : 40,
+    );
+    assert.equal(
+      result.items[0].creditedWorkMinutes,
+      status === "APPROVED" ? 450 : 410,
+    );
+    assert.equal(
+      result.items[0].creditedArrivalMinutes,
+      status === "APPROVED" ? 40 : 0,
+    );
+  });
+}
+
+test("report hydration retains the same late-approval facts as its summary", async () => {
+  records = [lateRecord("APPROVED")];
+  hydratedLateApproval = { ...records[0].lateApproval!, status: "REJECTED" };
+  const result = await getReport(actor, filters);
+  assert.ok("summary" in result);
+  assert.equal(result.summary.overtimeMinutes, 0);
+  assert.equal(result.items[0].payableOvertimeMinutes, 0);
+  assert.equal(result.items[0].isExcusedLate, true);
+  assert.equal(result.items[0].lateApprovalStatus, "APPROVED");
 });

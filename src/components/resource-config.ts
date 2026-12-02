@@ -295,15 +295,6 @@ export function getResourceConfigs(
           hint: t("fields.unpaidBreakHint"),
         },
         {
-          name: "graceMinutes",
-          label: t("labels.arrivalGrace"),
-          type: "number",
-          default: 15,
-          min: 0,
-          max: 180,
-          required: true,
-        },
-        {
           name: "halfDayThreshold",
           label: t("labels.halfDayThreshold"),
           type: "number",
@@ -527,6 +518,7 @@ export function auditValueLabel(t: AdminTranslator, value: unknown): string {
     LATE_APPROVAL_REQUESTED: "auditValues.LATE_APPROVAL_REQUESTED",
     LATE_APPROVAL_APPROVED: "auditValues.LATE_APPROVAL_APPROVED",
     LATE_APPROVAL_REJECTED: "auditValues.LATE_APPROVAL_REJECTED",
+    LATE_APPROVAL_REAPPROVED: "auditValues.LATE_APPROVAL_REAPPROVED",
     ADMIN_CORRECTION: "auditValues.ADMIN_CORRECTION",
     DAILY_EXPENSE_TRANSACTION_CREATED:
       "auditValues.DAILY_EXPENSE_TRANSACTION_CREATED",

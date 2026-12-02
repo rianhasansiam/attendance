@@ -2,6 +2,7 @@ import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import {
   calculateEligibleOvertime,
   calculateWorkedMinutes,
+  calculateRecordedLateMinutes,
   type WorkingTimePolicy,
 } from "@/modules/attendance/overtime-policy";
 
@@ -53,11 +54,13 @@ export function calculateCheckIn(
   startsAt: Date,
   graceMinutes: number,
 ) {
-  const elapsed = (now.getTime() - startsAt.getTime()) / 60_000;
-  // Late minutes measure lateness from the scheduled start; grace determines status.
+  // The stored shift field is retained for compatibility; the policy is now five
+  // minutes for every office, including shifts saved under the previous rules.
+  void graceMinutes;
+  const lateMinutes = calculateRecordedLateMinutes(now, startsAt);
   return {
-    status: elapsed > graceMinutes ? ("LATE" as const) : ("PRESENT" as const),
-    lateMinutes: elapsed > graceMinutes ? Math.ceil(elapsed) : 0,
+    status: lateMinutes > 0 ? ("LATE" as const) : ("PRESENT" as const),
+    lateMinutes,
   };
 }
 

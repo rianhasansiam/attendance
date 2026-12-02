@@ -288,6 +288,14 @@ export async function salaryStatementDocx(
   const incomplete =
     data.summary.incompleteRecords ??
     data.attendance.filter((row) => row.incomplete).length;
+  const arrivalCredit = data.attendance.reduce(
+    (total, row) => total + (row.creditedArrivalMinutes ?? 0),
+    0,
+  );
+  const creditedWork = data.attendance.reduce(
+    (total, row) => total + (row.creditedWorkMinutes ?? row.workedMinutes),
+    0,
+  );
   const salaryWidth = [Math.round(contentWidth * 0.56), 0];
   salaryWidth[1] = contentWidth - salaryWidth[0];
   const salaryRow = (label: string, value: string, total = false) =>
@@ -416,11 +424,11 @@ export async function salaryStatementDocx(
       { spacing: { after: 60 } },
     ),
     text(
-      `Office weekends: ${weekendNames}. Only weekends are excluded from base pay. Regular hours = scheduled time less unpaid break. New overtime requires more than 60 extra minutes after duty end and matching Super Admin approval. A 30-minute late penalty and any completed-day regular-hours shortage are deducted.`,
+      `Office weekends: ${weekendNames}. Regular hours = scheduled time less unpaid break. Late deduction: up to 5 min = 0; 6-30 min = 30; over 30 min = actual late minutes. Matching approved lateness counts work from scheduled start with no late deduction. Remaining work shortages are deducted. Overtime requires more than 60 extra minutes after duty end and separate approval.`,
       { spacing: { after: 60 } },
     ),
     text(
-      `Attendance summary: ${data.summary.records} records · Worked ${duration(data.summary.workedMinutes)} · Payable overtime ${duration(data.payableOvertimeMinutes)}`,
+      `Attendance summary: ${data.summary.records} records · Actual worked ${duration(data.summary.workedMinutes)}${arrivalCredit > 0 ? ` · Excused arrival ${duration(arrivalCredit)} · Credited work ${duration(creditedWork)}` : ""}`,
       {
         spacing: { after: 60 },
       },

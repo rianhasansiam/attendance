@@ -13,11 +13,17 @@ export function OvertimeReasonDialog({
   error,
   onClose,
   onSubmit,
+  mode = "checkout",
+  locked = false,
+  onRefresh,
 }: {
   preview: CheckoutPreview;
   error: string;
   onClose: () => void;
   onSubmit: (reason: string) => Promise<void>;
+  mode?: "checkout" | "request";
+  locked?: boolean;
+  onRefresh?: () => void;
 }) {
   const t = useTranslations("employee");
   const locale = useLocale();
@@ -31,7 +37,7 @@ export function OvertimeReasonDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || locked) return;
     const trimmed = reason.trim();
     if ([...trimmed].length < 10 || trimmed.length > 1000) {
       setInvalid(true);
@@ -49,10 +55,19 @@ export function OvertimeReasonDialog({
   }
 
   return (
-    <Modal title={t("overtimeReason.title")} close={() => !busy && onClose()}>
+    <Modal
+      title={t(
+        mode === "request" ? "postCheckout.title" : "overtimeReason.title",
+      )}
+      close={() => !busy && onClose()}
+    >
       <form onSubmit={submit} aria-busy={busy}>
         <p className="muted" id="overtime-reason-description">
-          {t("overtimeReason.description")}
+          {t(
+            mode === "request"
+              ? "postCheckout.description"
+              : "overtimeReason.description",
+          )}
         </p>
         <div className={styles.durationCard}>
           <div>
@@ -82,7 +97,13 @@ export function OvertimeReasonDialog({
             <dd>{timestamp(preview.scheduledEndAt)}</dd>
           </div>
           <div className={styles.summaryItem}>
-            <dt>{t("overtimeReason.checkoutPreview")}</dt>
+            <dt>
+              {t(
+                mode === "request"
+                  ? "columns.checkOut"
+                  : "overtimeReason.checkoutPreview",
+              )}
+            </dt>
             <dd>{timestamp(preview.serverTime)}</dd>
           </div>
           {preview.requiredWorkMinutes !== undefined && (
@@ -91,6 +112,19 @@ export function OvertimeReasonDialog({
               <dd>{duration(preview.requiredWorkMinutes, locale)}</dd>
             </div>
           )}
+          {preview.workedMinutes !== undefined && (
+            <div className={styles.summaryItem}>
+              <dt>{t("overtimeReason.worked")}</dt>
+              <dd>{duration(preview.workedMinutes, locale)}</dd>
+            </div>
+          )}
+          {preview.creditedArrivalMinutes != null &&
+            preview.creditedArrivalMinutes > 0 && (
+              <div className={styles.summaryItem}>
+                <dt>{t("overtimeReason.arrivalCredit")}</dt>
+                <dd>+{duration(preview.creditedArrivalMinutes, locale)}</dd>
+              </div>
+            )}
           {preview.regularWorkedMinutes !== undefined && (
             <div className={styles.summaryItem}>
               <dt>{t("overtimeReason.regularWorked")}</dt>
@@ -105,8 +139,23 @@ export function OvertimeReasonDialog({
           )}
         </dl>
         <p className={styles.note}>{t("overtimeReason.eligibilityHint")}</p>
-        <p className={styles.note}>{t("overtimeReason.previewNote")}</p>
+        <p className={styles.note}>
+          {t(
+            mode === "request"
+              ? "postCheckout.savedCheckout"
+              : "overtimeReason.previewNote",
+          )}
+        </p>
         <ErrorNotice message={invalid ? t("overtimeReason.required") : error} />
+        {locked && onRefresh && (
+          <button
+            type="button"
+            className="button small secondary"
+            onClick={onRefresh}
+          >
+            {t("postCheckout.refresh")}
+          </button>
+        )}
         <div className="field">
           <label htmlFor="checkout-overtime-reason">
             {t("overtimeReason.reason")}
@@ -120,7 +169,7 @@ export function OvertimeReasonDialog({
             maxLength={1000}
             rows={4}
             value={reason}
-            disabled={busy}
+            disabled={busy || locked}
             aria-invalid={invalid || undefined}
             aria-describedby="overtime-reason-description overtime-reason-limit"
             placeholder={t("overtimeReason.placeholder")}
@@ -134,7 +183,13 @@ export function OvertimeReasonDialog({
           </small>
         </div>
         <div className={styles.formFooter}>
-          <p className={styles.note}>{t("overtimeReason.cancelHint")}</p>
+          <p className={styles.note}>
+            {t(
+              mode === "request"
+                ? "postCheckout.cancelHint"
+                : "overtimeReason.cancelHint",
+            )}
+          </p>
           <div className={`form-actions ${styles.formActions}`}>
             <button
               type="button"
@@ -144,8 +199,14 @@ export function OvertimeReasonDialog({
             >
               {t("common.cancel")}
             </button>
-            <button className="button" type="submit" disabled={busy}>
-              {busy ? t("common.saving") : t("overtimeReason.submit")}
+            <button className="button" type="submit" disabled={busy || locked}>
+              {busy
+                ? t("common.saving")
+                : t(
+                    mode === "request"
+                      ? "postCheckout.submit"
+                      : "overtimeReason.submit",
+                  )}
             </button>
           </div>
         </div>

@@ -12,7 +12,7 @@ export function canAccessSubCompanyMoney(
   return (
     (actor.status === undefined || actor.status === "ACTIVE") &&
     (actor.role === "SUPER_ADMIN" ||
-      actor.email?.trim().toLowerCase() === "sayed@gmail.com")
+      actor.email?.trim().toLowerCase() === "sahriasayeed@gmail.com")
   );
 }
 

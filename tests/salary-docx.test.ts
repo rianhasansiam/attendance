@@ -162,11 +162,17 @@ test("salary Word statement preserves the complete calculation and acknowledgmen
   assert.doesNotMatch(text, /server-owned-preview-token/);
 });
 
-test("a full month uses attendance totals without a forced second page or daily appendix", async () => {
+test("a full month includes a detailed attendance appendix", async () => {
   const { xml, text } = await statement();
-  assert.doesNotMatch(xml, /<w:br\b[^>]*w:type="page"/);
-  assert.doesNotMatch(xml, /<w:pageBreakBefore\b/);
-  assert.doesNotMatch(text, /Attendance Details|Check-in|Check-out/i);
+  assert.match(xml, /<w:pageBreakBefore\b/);
+  assert.match(xml, /<w:tblHeader\b/);
+  assert.match(text, /Attendance details/i);
+  assert.match(text, /Daily attendance records/i);
+  assert.match(text, /Check-in/);
+  assert.match(text, /Check-out/);
+  assert.match(text, /01 Nov/);
+  assert.match(text, /17:00/);
+  assert.match(text, /Status breakdown/);
   assert.match(text, /30 records/);
   assert.match(text, /240h 0m/);
   assert.match(text, /1h 30m/);

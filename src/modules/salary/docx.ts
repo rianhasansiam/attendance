@@ -26,7 +26,7 @@ import {
   type IParagraphOptions,
 } from "docx";
 import { formatMoney } from "@/i18n/format-money";
-import type { SalaryCalculationDTO } from "./contracts";
+import type { SalaryAttendanceDTO, SalaryCalculationDTO } from "./contracts";
 
 export const SALARY_DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -66,6 +66,15 @@ function duration(minutes: number) {
   return `${minutes < 0 ? "−" : ""}${Math.floor(absolute / 60)}h ${absolute % 60}m`;
 }
 
+function shortDate(value: string) {
+  // Report dates are already office-local calendar dates, not timestamps.
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${value}T12:00:00.000Z`));
+}
+
 function date(value: string) {
   // Report dates are already office-local calendar dates, not timestamps.
   return new Intl.DateTimeFormat("en-GB", {
@@ -74,6 +83,16 @@ function date(value: string) {
     year: "numeric",
     timeZone: "UTC",
   }).format(new Date(`${value}T12:00:00.000Z`));
+}
+
+function time(value: string | null, timezone: string) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: timezone,
+  }).format(new Date(value));
 }
 
 function cell(
@@ -86,6 +105,7 @@ function cell(
     size = 20,
     color = brand.ink,
     padding = 55,
+    columnSpan,
   }: {
     right?: boolean;
     bold?: boolean;
@@ -93,10 +113,12 @@ function cell(
     size?: number;
     color?: string;
     padding?: number;
+    columnSpan?: number;
   } = {},
 ) {
   return new TableCell({
     width: { size: width, type: WidthType.DXA },
+    columnSpan,
     verticalAlign: VerticalAlign.CENTER,
     shading: fill ? { fill } : undefined,
     margins: { top: padding, bottom: padding, left: 120, right: 120 },
@@ -137,10 +159,11 @@ function table(rows: TableRow[], widths: number[]) {
   });
 }
 
-function heading(value: string) {
+function heading(value: string, options: { pageBreakBefore?: boolean } = {}) {
   return text(value, {
     heading: HeadingLevel.HEADING_1,
     keepNext: true,
+    pageBreakBefore: options.pageBreakBefore,
     spacing: { before: 150, after: 80 },
   });
 }
@@ -177,6 +200,37 @@ function signatureLine(
       new TextRun({ text: preparer, bold: options.bold, size: 20 }),
     ],
   });
+}
+
+function attendanceStatus(row: SalaryAttendanceDTO) {
+  if (row.derived) return `${row.status}\nScheduled`;
+  if (row.incomplete) return `${row.status}\nMissing checkout`;
+  if (row.isExcusedLate) return `${row.status}\nLate excused`;
+  if (row.status !== row.actualStatus)
+    return `${row.status}\nRecorded ${row.actualStatus}`;
+  return row.status;
+}
+
+function overtimeRequestLabel(row: SalaryAttendanceDTO) {
+  if (!row.overtimeRequestStatus) return "Not requested";
+  if (
+    row.overtimeRequestStatus === "APPROVED" &&
+    !row.overtimeApprovalMatchesAttendance
+  )
+    return "Outdated";
+  return (
+    row.overtimeRequestStatus[0] +
+    row.overtimeRequestStatus.slice(1).toLowerCase()
+  );
+}
+
+function statusBreakdown(statusCounts: Record<string, number>) {
+  const entries = Object.entries(statusCounts).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  return entries.length
+    ? entries.map(([status, count]) => `${status}: ${count}`).join(", ")
+    : "None";
 }
 
 async function localLogo(options: StatementOptions) {
@@ -285,6 +339,10 @@ export async function salaryStatementDocx(
     data.summary.pendingOvertimeRecords ??
     data.attendance.filter((row) => row.overtimeRequestStatus === "PENDING")
       .length;
+  const rejected =
+    data.summary.rejectedOvertimeRecords ??
+    data.attendance.filter((row) => row.overtimeRequestStatus === "REJECTED")
+      .length;
   const incomplete =
     data.summary.incompleteRecords ??
     data.attendance.filter((row) => row.incomplete).length;
@@ -296,6 +354,94 @@ export async function salaryStatementDocx(
     (total, row) => total + (row.creditedWorkMinutes ?? row.workedMinutes),
     0,
   );
+  const attendanceWidth = [1100, 1800, 1200, 1200, 1150, 1150, 850, 850, 905];
+  const attendanceHeader = [
+    "Date",
+    "Status",
+    "Check-in",
+    "Check-out",
+    "Worked",
+    "Credited",
+    "Late",
+    "OT approved",
+    "OT payable",
+  ];
+  const attendanceTableRows = data.attendance.map((row, index) => {
+    const fill = index % 2 ? "FBFBFC" : undefined;
+    const rowCell = (value: string, width: number, right = false) =>
+      cell(value, width, {
+        right,
+        fill,
+        size: 16,
+        padding: 42,
+      });
+    return new TableRow({
+      cantSplit: true,
+      children: [
+        rowCell(shortDate(row.date), attendanceWidth[0]),
+        rowCell(attendanceStatus(row), attendanceWidth[1]),
+        rowCell(time(row.checkInAt, row.timezone), attendanceWidth[2]),
+        rowCell(time(row.checkOutAt, row.timezone), attendanceWidth[3]),
+        rowCell(duration(row.workedMinutes), attendanceWidth[4], true),
+        rowCell(
+          duration(row.creditedWorkMinutes ?? row.workedMinutes),
+          attendanceWidth[5],
+          true,
+        ),
+        rowCell(
+          `${duration(row.lateMinutes)}${row.isExcusedLate ? "\nExcused" : ""}`,
+          attendanceWidth[6],
+          true,
+        ),
+        rowCell(
+          `${duration(row.approvedOvertimeMinutes)}\n${overtimeRequestLabel(row)}`,
+          attendanceWidth[7],
+          true,
+        ),
+        rowCell(
+          `${duration(row.payableOvertimeMinutes)}\n${
+            row.payableOvertimeMinutes !== row.approvedOvertimeMinutes
+              ? "After deductions"
+              : "Net"
+          }`,
+          attendanceWidth[8],
+          true,
+        ),
+      ],
+    });
+  });
+  const attendanceRows = [
+    new TableRow({
+      tableHeader: true,
+      cantSplit: true,
+      children: attendanceHeader.map((label, index) =>
+        cell(label, attendanceWidth[index], {
+          bold: true,
+          fill: brand.shade,
+          size: 16,
+          padding: 48,
+        }),
+      ),
+    }),
+    ...(attendanceTableRows.length
+      ? attendanceTableRows
+      : [
+          new TableRow({
+            cantSplit: true,
+            children: [
+              cell(
+                "No attendance records were returned for this date range.",
+                attendanceWidth.reduce((total, width) => total + width, 0),
+                {
+                  size: 17,
+                  color: brand.muted,
+                  columnSpan: attendanceWidth.length,
+                },
+              ),
+            ],
+          }),
+        ]),
+  ];
   const salaryWidth = [Math.round(contentWidth * 0.56), 0];
   salaryWidth[1] = contentWidth - salaryWidth[0];
   const salaryRow = (label: string, value: string, total = false) =>
@@ -312,6 +458,24 @@ export async function salaryStatementDocx(
           fill: total ? "FFF1F1" : undefined,
           color: total ? brand.red : brand.ink,
           size: total ? 26 : 20,
+        }),
+      ],
+    });
+  const attendanceSummaryWidth = [Math.round(contentWidth * 0.43), 0];
+  attendanceSummaryWidth[1] = contentWidth - attendanceSummaryWidth[0];
+  const attendanceSummaryRow = (label: string, value: string, total = false) =>
+    new TableRow({
+      cantSplit: true,
+      children: [
+        cell(label, attendanceSummaryWidth[0], {
+          bold: total,
+          fill: total ? "FFF1F1" : undefined,
+        }),
+        cell(value, attendanceSummaryWidth[1], {
+          right: true,
+          bold: total,
+          fill: total ? "FFF1F1" : undefined,
+          color: total ? brand.red : brand.ink,
         }),
       ],
     });
@@ -462,12 +626,80 @@ export async function salaryStatementDocx(
       "Name _____________________________",
     ),
     signatureLine("", "Date _____________________________", { last: true }),
+    heading("Attendance details", { pageBreakBefore: true }),
+    text(
+      "Daily attendance records supporting this calculation. Punch times use each record's captured shift timezone. Worked time is actual recorded work; credited time includes any approved arrival credit.",
+      { keepNext: true, spacing: { after: 80 } },
+    ),
+    table(
+      [
+        new TableRow({
+          tableHeader: true,
+          cantSplit: true,
+          children: [
+            cell("Attendance metric", attendanceSummaryWidth[0], {
+              bold: true,
+              fill: brand.shade,
+            }),
+            cell("Value", attendanceSummaryWidth[1], {
+              right: true,
+              bold: true,
+              fill: brand.shade,
+            }),
+          ],
+        }),
+        attendanceSummaryRow("Records", String(data.summary.records)),
+        attendanceSummaryRow(
+          "Status breakdown",
+          statusBreakdown(data.summary.statusCounts),
+        ),
+        attendanceSummaryRow(
+          "Actual worked",
+          duration(data.summary.workedMinutes),
+        ),
+        attendanceSummaryRow("Credited work", duration(creditedWork)),
+        attendanceSummaryRow(
+          "Approved overtime credit",
+          duration(approvedMinutes),
+        ),
+        attendanceSummaryRow(
+          "Attendance deductions",
+          duration(deductionMinutes),
+        ),
+        attendanceSummaryRow(
+          "Net payable overtime",
+          duration(data.payableOvertimeMinutes),
+          true,
+        ),
+        attendanceSummaryRow(
+          "Pending / rejected requests",
+          `${pending} / ${rejected}`,
+        ),
+        attendanceSummaryRow("Missing checkouts", String(incomplete)),
+        attendanceSummaryRow(
+          "Unknown overtime records",
+          String(data.summary.unknownOvertimeRecords),
+        ),
+      ],
+      attendanceSummaryWidth,
+    ),
+    text("Daily attendance records", {
+      heading: HeadingLevel.HEADING_2,
+      keepNext: true,
+      spacing: { before: 150, after: 80 },
+    }),
+    table(attendanceRows, attendanceWidth),
+    text(
+      "OT approved is the reviewer-approved request for that date. OT payable is the net amount after late and remaining regular-work deductions. Scheduled rows represent derived attendance such as absence, leave, holiday, or weekend; an outdated approval contributes no credit.",
+      { spacing: { before: 80, after: 60 } },
+    ),
   );
   const document = new Document({
     creator: brand.name,
     title: "Employee Salary Statement",
     subject: `${data.employee.employeeCode} ${data.period} ${data.from} to ${data.to}`,
-    description: "One-page employee salary calculation and attendance summary",
+    description:
+      "Employee salary calculation with detailed attendance appendix",
     styles: {
       default: {
         document: {

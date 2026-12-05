@@ -164,7 +164,8 @@ test("salary Word statement preserves the complete calculation and acknowledgmen
 
 test("a full month includes a detailed attendance appendix", async () => {
   const { xml, text } = await statement();
-  assert.match(xml, /<w:pageBreakBefore\b/);
+  assert.equal((xml.match(/<w:pageBreakBefore\b/g) ?? []).length, 1);
+  assert.doesNotMatch(xml, /<w:br\b/);
   assert.match(xml, /<w:tblHeader\b/);
   assert.match(text, /Attendance details/i);
   assert.match(text, /Daily attendance records/i);
@@ -172,7 +173,7 @@ test("a full month includes a detailed attendance appendix", async () => {
   assert.match(text, /Check-out/);
   assert.match(text, /01 Nov/);
   assert.match(text, /17:00/);
-  assert.match(text, /Status breakdown/);
+  assert.match(text, /statuses PRESENT: 30/);
   assert.match(text, /30 records/);
   assert.match(text, /240h 0m/);
   assert.match(text, /1h 30m/);

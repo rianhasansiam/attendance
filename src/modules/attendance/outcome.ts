@@ -1,10 +1,14 @@
-import { calculateOvertime } from "@/modules/shifts/calculations";
+import {
+  calculateOvertime,
+  getShiftWindow,
+} from "@/modules/shifts/calculations";
 import {
   calculateEligibleOvertime,
   calculateWorkedMinutes,
   calculateRecordedLateMinutes,
   countedOvertimeMinutes,
   MINIMUM_ELIGIBLE_OVERTIME_MINUTES,
+  resolveWorkingTimePolicy,
 } from "./overtime-policy";
 
 type ApprovalStatus = "PENDING" | "APPROVED" | "REJECTED";
@@ -166,6 +170,7 @@ export function attendanceArrival(
 }
 
 export type AttendanceOutcomeInput<Status extends string = string> = {
+  attendanceDate?: Date;
   status: Status;
   lateMinutes: number;
   checkInAt: Date | null;
@@ -179,7 +184,14 @@ export type AttendanceOutcomeInput<Status extends string = string> = {
   halfDayThresholdMinutes?: number | null;
   shiftTimezone?: string | null;
   workedMinutes?: number;
-  shift?: { timezone: string };
+  shift?: {
+    timezone: string;
+    startTime?: string;
+    endTime?: string;
+    graceMinutes?: number;
+    halfDayThreshold?: number;
+    unpaidBreakMinutes?: number;
+  };
   lateApproval?: ApprovalFacts | null;
   overtimeRequest?: OvertimeRequestFacts | null;
 };
@@ -189,7 +201,7 @@ export function attendanceOutcome<Status extends string>(
   record: AttendanceOutcomeInput<Status>,
   now = new Date(),
 ) {
-  const policy =
+  const capturedPolicy =
     record.ruleVersion === 2 &&
     record.requiredWorkMinutes != null &&
     record.unpaidBreakMinutes != null
@@ -198,16 +210,68 @@ export function attendanceOutcome<Status extends string>(
           unpaidBreakMinutes: record.unpaidBreakMinutes,
         }
       : undefined;
+  const legacyOpen =
+    (record.ruleVersion ?? 1) === 1 &&
+    Boolean(record.checkInAt && !record.checkOutAt) &&
+    Boolean(
+      record.attendanceDate &&
+      record.shift?.startTime &&
+      record.shift.endTime &&
+      record.shift.unpaidBreakMinutes != null &&
+      record.shift.halfDayThreshold != null,
+    );
+  const liveLegacyPolicy = legacyOpen
+    ? (() => {
+        try {
+          const window = getShiftWindow(
+            now,
+            {
+              startTime: record.shift!.startTime!,
+              endTime: record.shift!.endTime!,
+              timezone: record.shift!.timezone,
+              graceMinutes: record.shift!.graceMinutes ?? 5,
+              halfDayThreshold: record.shift!.halfDayThreshold!,
+              unpaidBreakMinutes: record.shift!.unpaidBreakMinutes!,
+            },
+            record.attendanceDate!.toISOString().slice(0, 10),
+          );
+          const policy = resolveWorkingTimePolicy(
+            window.startsAt,
+            window.endsAt,
+            record.shift!.unpaidBreakMinutes!,
+          );
+          return {
+            scheduledStartAt: window.startsAt,
+            scheduledEndAt: window.endsAt,
+            policy,
+            halfDayThresholdMinutes: Math.min(
+              record.shift!.halfDayThreshold!,
+              policy.requiredWorkMinutes,
+            ),
+          };
+        } catch {
+          return null;
+        }
+      })()
+    : null;
+  const policy = capturedPolicy ?? liveLegacyPolicy?.policy;
+  const scheduledStartAt =
+    liveLegacyPolicy?.scheduledStartAt ?? record.scheduledStartAt ?? null;
+  const scheduledEndAt =
+    liveLegacyPolicy?.scheduledEndAt ?? record.scheduledEndAt ?? null;
   const approval = record.lateApproval;
-  const arrival = attendanceArrival(record);
+  const arrival = attendanceArrival({
+    ...record,
+    scheduledStartAt,
+  });
   const { isExcusedLate } = arrival;
   const overtime =
-    record.checkInAt && record.checkOutAt && record.scheduledEndAt
+    record.checkInAt && record.checkOutAt && scheduledEndAt
       ? calculateOvertime(
           record.checkInAt,
           record.checkOutAt,
-          record.lateMinutes,
-          record.scheduledEndAt,
+          arrival.actualLateMinutes,
+          scheduledEndAt,
           policy,
         )
       : {
@@ -245,14 +309,16 @@ export function attendanceOutcome<Status extends string>(
     ? calculateEligibleOvertime(
         record.checkInAt!,
         record.checkOutAt!,
-        record.scheduledEndAt,
+        scheduledEndAt,
         policy,
         arrival.creditedStartAt,
       )
     : overtime.rawOvertimeMinutes;
+  const halfDayThresholdMinutes =
+    liveLegacyPolicy?.halfDayThresholdMinutes ?? record.halfDayThresholdMinutes;
   const effectiveStatus = isExcusedLate
-    ? complete && record.halfDayThresholdMinutes != null
-      ? creditedWorkMinutes < record.halfDayThresholdMinutes
+    ? complete && halfDayThresholdMinutes != null
+      ? creditedWorkMinutes < halfDayThresholdMinutes
         ? ("HALF_DAY" as const)
         : ("PRESENT" as const)
       : record.status === "LATE"
@@ -263,16 +329,20 @@ export function attendanceOutcome<Status extends string>(
         ? ("LATE" as const)
         : ("PRESENT" as const)
       : record.status;
-  const staleAfter = record.scheduledEndAt
-    ? record.scheduledEndAt.getTime() + 12 * 60 * 60_000
+  const staleAfter = scheduledEndAt
+    ? scheduledEndAt.getTime() + 12 * 60 * 60_000
     : (record.checkInAt?.getTime() ?? now.getTime()) + 24 * 60 * 60_000;
   return {
-    scheduledStartAt: record.scheduledStartAt ?? null,
-    scheduledEndAt: record.scheduledEndAt ?? null,
+    scheduledStartAt,
+    scheduledEndAt,
     ruleVersion: record.ruleVersion ?? 1,
     requiredWorkMinutes: policy?.requiredWorkMinutes ?? null,
     unpaidBreakMinutes: policy?.unpaidBreakMinutes ?? null,
-    timezone: record.shiftTimezone ?? record.shift?.timezone ?? null,
+    halfDayThresholdMinutes: halfDayThresholdMinutes ?? null,
+    timezone:
+      (legacyOpen ? record.shift?.timezone : record.shiftTimezone) ??
+      record.shift?.timezone ??
+      null,
     creditedStartAt: arrival.creditedStartAt,
     creditedWorkMinutes,
     creditedArrivalMinutes,

@@ -9,6 +9,7 @@ export type ManagementResource =
   | "networks"
   | "shifts"
   | "assignments"
+  | "office-assignments"
   | "devices"
   | "holidays"
   | "drive-costs"

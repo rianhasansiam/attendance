@@ -100,6 +100,7 @@
     "end": "End",
     "grace": "Grace (min)",
     "assignments": "Shift assignments",
+    "officeAssignments": "Office assignments",
     "effectiveFrom": "Effective from",
     "effectiveUntil": "Effective until",
     "from": "From",
@@ -211,6 +212,7 @@
     "networksDescription": "Trusted public network addresses for every office.",
     "shiftsDescription": "A clear rhythm for every working day and night.",
     "assignmentsDescription": "Connect your people with the right working schedule.",
+    "officeAssignmentsDescription": "Keep each employee’s office history effective-dated for reporting and payroll.",
     "holidaysDescription": "Make space in the calendar for days of rest.",
     "usersDescription": "Manage every user’s role, account status, and access to your workspace.",
     "devicesDescription": "Review the devices your team uses to verify attendance.",
@@ -241,7 +243,10 @@
     "ongoingHint": "Leave empty for an ongoing assignment.",
     "allOfficesHint": "Leave empty to apply to all offices.",
     "unpaidBreakHint": "Regular hours = scheduled duration minus this unpaid break. 08:30–17:30 with 30 minutes = 8h 30m; 09:00–17:30 with 60 minutes = 7h 30m.",
-    "shiftOfficeHint": "This shift uses the selected office timezone and can be assigned only to employees in that office."
+    "shiftOfficeHint": "This shift uses the selected office timezone and can be assigned only to employees in that office.",
+    "officeEffectiveDateHint": "Leave empty to change the current assignment today. A date in the past or future preserves the office history used by reports and salary.",
+    "policyEffectiveDateHint": "Leave empty to apply the timezone and weekend policy today. Past dates repair history; future dates take effect later.",
+    "officeAssignmentHint": "This historical assignment is used to resolve office timezone and weekend rules by attendance date."
   },
   "singular": {
     "employees": "employee",
@@ -250,6 +255,7 @@
     "networks": "network",
     "shifts": "shift",
     "assignments": "assignment",
+    "officeAssignments": "office assignment",
     "holidays": "holiday",
     "users": "user",
     "devices": "device",

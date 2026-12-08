@@ -10,10 +10,16 @@ import { DomainError } from "@/lib/errors";
 import { DELETED_INFO } from "@/lib/deleted-info";
 import { reportFilterSchema, utcDate } from "@/modules/management/validation";
 import {
+  officeAt,
+  officePolicyAt,
+  type OfficePolicyVersionShape,
+} from "@/modules/office-history";
+import {
   addCalendarDays,
   getShiftWindow,
   shiftDate,
 } from "@/modules/shifts/calculations";
+import { reportDateRange } from "./range";
 
 type Filters = z.infer<typeof reportFilterSchema>;
 const lateApprovalSelect = {
@@ -123,8 +129,16 @@ export type ReportRecord = Omit<
 > &
   ReturnType<typeof attendanceOutcome<AttendanceStatus>> & { derived: boolean };
 type Entry =
-  | { derived: false; record: Candidate }
-  | { derived: true; record: ReportRecord };
+  | {
+      derived: false;
+      record: Candidate;
+      officePolicyVersions: OfficePolicyVersionShape[];
+    }
+  | {
+      derived: true;
+      record: ReportRecord;
+      officePolicyVersions: OfficePolicyVersionShape[];
+    };
 type OfficeScope = { id: string; from: string; to: string };
 
 function sanitizedEmployee(
@@ -156,7 +170,6 @@ function sanitizedRecord(
     attendanceDate: record.attendanceDate,
     checkInAt: record.checkInAt,
     checkOutAt: record.checkOutAt,
-    halfDayThresholdMinutes: record.halfDayThresholdMinutes,
     shiftTimezone: record.shiftTimezone,
     lateReason: record.lateReason,
     workedMinutes: record.workedMinutes,
@@ -178,8 +191,7 @@ async function reportEntries(
   scopes?: OfficeScope[],
   employeeIds?: string[],
 ): Promise<Entry[]> {
-  const to = filters.to ?? now.toISOString().slice(0, 10);
-  const from = filters.from ?? addCalendarDays(to, -29);
+  const { from, to } = reportDateRange(filters, now);
   if (
     to < from ||
     (utcDate(to).valueOf() - utcDate(from).valueOf()) / 86400000 > 92
@@ -213,12 +225,45 @@ async function reportEntries(
     ...attendanceWhere,
     ...(filters.shiftId ? { shiftId: filters.shiftId } : {}),
   };
+  const employeeAnd: Prisma.EmployeeWhereInput[] = [];
+  if (employeeIds) employeeAnd.push({ id: { in: employeeIds } });
+  if (scopes) {
+    const scopeOfficeIds = scopes.map((scope) => scope.id);
+    employeeAnd.push({
+      OR: [
+        { officeId: { in: scopeOfficeIds } },
+        {
+          officeAssignments: {
+            some: {
+              officeId: { in: scopeOfficeIds },
+              startDate: { lte: dateRange.lte },
+              OR: [{ endDate: null }, { endDate: { gte: dateRange.gte } }],
+            },
+          },
+        },
+      ],
+    });
+  }
   const employeeWhere: Prisma.EmployeeWhereInput = {
     ...(filters.employeeId ? { id: filters.employeeId } : {}),
-    ...(employeeIds ? { AND: [{ id: { in: employeeIds } }] } : {}),
     ...(filters.departmentId ? { departmentId: filters.departmentId } : {}),
-    ...(filters.officeId ? { officeId: filters.officeId } : {}),
-    ...(scopes ? { officeId: { in: scopes.map((scope) => scope.id) } } : {}),
+    ...(filters.officeId
+      ? {
+          OR: [
+            { officeId: filters.officeId },
+            {
+              officeAssignments: {
+                some: {
+                  officeId: filters.officeId,
+                  startDate: { lte: dateRange.lte },
+                  OR: [{ endDate: null }, { endDate: { gte: dateRange.gte } }],
+                },
+              },
+            },
+          ],
+        }
+      : {}),
+    ...(employeeAnd.length ? { AND: employeeAnd } : {}),
   };
   const scheduleSelect = {
     ...employeeSelect,
@@ -232,6 +277,19 @@ async function reportEntries(
         startDate: true,
         endDate: true,
         shift: { select: shiftSelect },
+      },
+      orderBy: [{ startDate: "desc" }, { id: "asc" }],
+    },
+    officeAssignments: {
+      where: {
+        startDate: { lte: dateRange.lte },
+        OR: [{ endDate: null }, { endDate: { gte: dateRange.gte } }],
+      },
+      select: {
+        officeId: true,
+        startDate: true,
+        endDate: true,
+        office: { select: officeSelect },
       },
       orderBy: [{ startDate: "desc" }, { id: "asc" }],
     },
@@ -326,6 +384,46 @@ async function reportEntries(
   ]);
   if (!scopes && (employees.length > 1000 || records.length > 50000))
     tooLarge();
+  const officeIds = [
+    ...new Set([
+      ...records.map((record) => record.officeId),
+      ...employees.flatMap((employee) => [
+        employee.officeId,
+        ...(employee.officeAssignments ?? []).map(
+          (assignment) => assignment.officeId,
+        ),
+      ]),
+    ]),
+  ];
+  const policyStore = (
+    db as unknown as {
+      officePolicyVersion?: {
+        findMany: (args: unknown) => Promise<OfficePolicyVersionShape[]>;
+      };
+    }
+  ).officePolicyVersion;
+  const policyVersions =
+    officeIds.length && policyStore
+      ? await policyStore.findMany({
+          where: {
+            officeId: { in: officeIds },
+            effectiveDate: { lte: dateRange.lte },
+          },
+          select: {
+            officeId: true,
+            effectiveDate: true,
+            timezone: true,
+            weekendDays: true,
+          },
+          orderBy: [{ effectiveDate: "asc" }, { id: "asc" }],
+        })
+      : [];
+  const policyByOffice = new Map<string, OfficePolicyVersionShape[]>();
+  for (const version of policyVersions) {
+    const versions = policyByOffice.get(version.officeId) ?? [];
+    versions.push(version);
+    policyByOffice.set(version.officeId, versions);
+  }
   // Office and shift filters narrow output, not whether an employee already
   // attended that day. Query only the bounded employees eligible for derived
   // rows, across their captured offices/shifts, to preserve transfer history.
@@ -360,6 +458,7 @@ async function reportEntries(
   const rows: Entry[] = records.map((record) => ({
     derived: false,
     record,
+    officePolicyVersions: policyByOffice.get(record.officeId) ?? [],
   }));
   const holidayDays = new Set(
     holidays.map(
@@ -370,31 +469,43 @@ async function reportEntries(
   const windows = new Map<string, ReturnType<typeof getShiftWindow>>();
   const currentDates = new Map<string, string>();
   for (const employee of employees) {
-    const scope = scoped.get(employee.officeId);
-    const firstDay = scope?.from ?? from,
-      lastDay = scope?.to ?? to;
-    const joined = shiftDate(employee.joinedAt, employee.office.timezone);
+    const firstDay = from;
+    const lastDay = to;
     for (let day = firstDay; day <= lastDay; day = addCalendarDays(day, 1)) {
+      const attendanceDate = utcDate(day);
+      const office = officeAt(
+        employee.office,
+        employee.officeAssignments,
+        policyVersions,
+        attendanceDate,
+      );
+      const scope = scoped.get(office.id);
       if (
-        day < joined ||
-        recorded.has(key(employee.id, day, employee.officeId))
+        (scopes && (!scope || day < scope.from || day > scope.to)) ||
+        (filters.officeId && office.id !== filters.officeId) ||
+        day < shiftDate(employee.joinedAt, office.timezone) ||
+        recorded.has(key(employee.id, day, office.id))
       )
         continue;
-      const attendanceDate = utcDate(day);
       const assignment = employee.shifts.find(
         (item) =>
           item.startDate <= attendanceDate &&
-          (!item.endDate || item.endDate >= attendanceDate),
+          (!item.endDate || item.endDate >= attendanceDate) &&
+          (!item.shift.officeId || item.shift.officeId === office.id),
       );
       if (
         !assignment ||
         (filters.shiftId && assignment.shiftId !== filters.shiftId)
       )
         continue;
-      const windowKey = `${assignment.shiftId}:${day}`;
+      const effectiveShift = {
+        ...assignment.shift,
+        timezone: office.timezone,
+      };
+      const windowKey = `${assignment.shiftId}:${office.id}:${day}`;
       let window = windows.get(windowKey);
       if (!window) {
-        window = getShiftWindow(now, assignment.shift, day);
+        window = getShiftWindow(now, effectiveShift, day);
         windows.set(windowKey, window);
       }
       if (window.startsAt > now) continue;
@@ -409,10 +520,10 @@ async function reportEntries(
         status = "LEAVE";
       else if (
         holidayDays.has(`${attendanceDate.valueOf()}:*`) ||
-        holidayDays.has(`${attendanceDate.valueOf()}:${employee.officeId}`)
+        holidayDays.has(`${attendanceDate.valueOf()}:${office.id}`)
       )
         status = "HOLIDAY";
-      else if (employee.office.weekendDays.includes(attendanceDate.getUTCDay()))
+      else if (office.weekendDays.includes(attendanceDate.getUTCDay()))
         status = "WEEKEND";
       if (
         status === "ABSENT" &&
@@ -421,21 +532,22 @@ async function reportEntries(
       )
         continue;
       if (employee.user.status !== "ACTIVE") {
-        let current = currentDates.get(assignment.shift.timezone);
+        let current = currentDates.get(effectiveShift.timezone);
         if (!current) {
-          current = shiftDate(now, assignment.shift.timezone);
-          currentDates.set(assignment.shift.timezone, current);
+          current = shiftDate(now, effectiveShift.timezone);
+          currentDates.set(effectiveShift.timezone, current);
         }
         if (day >= current) continue;
       }
       rows.push({
         derived: true,
+        officePolicyVersions: policyByOffice.get(office.id) ?? [],
         record: sanitizedRecord(
           {
             id: `scheduled:${employee.id}:${day}`,
             employee,
-            office: employee.office,
-            shift: assignment.shift,
+            office,
+            shift: effectiveShift,
             attendanceDate,
             status,
             checkInAt: null,
@@ -458,7 +570,7 @@ async function reportEntries(
           now,
         ),
       });
-      countRow(employee.officeId);
+      countRow(office.id);
       if (!scopes && rows.length > 50000) tooLarge();
     }
   }
@@ -468,7 +580,7 @@ async function reportEntries(
         !filters.status ||
         (entry.derived
           ? entry.record.status
-          : attendanceOutcome(entry.record).status) === filters.status,
+          : attendanceOutcome(entry.record, now).status) === filters.status,
     )
     .sort(
       (a, b) =>
@@ -528,6 +640,11 @@ async function hydrateEntries(
     return sanitizedRecord(
       {
         ...detail,
+        office: officePolicyAt(
+          detail.office,
+          entry.officePolicyVersions,
+          detail.attendanceDate,
+        ),
         id,
         attendanceDate,
         status,
@@ -625,7 +742,8 @@ export async function getAdminDashboard(actor: Actor, now = new Date()) {
   };
   for (const { record } of today) {
     if (record.checkInAt !== null) totals.presentToday++;
-    if (attendanceOutcome(record).effectiveLateMinutes > 0) totals.lateToday++;
+    if (attendanceOutcome(record, now).effectiveLateMinutes > 0)
+      totals.lateToday++;
     if (record.status === "ABSENT") totals.absentToday++;
     if (record.checkOutAt !== null) totals.checkedOut++;
   }
@@ -648,7 +766,7 @@ export async function getReport(actor: Actor, filters: Filters, locale = "en") {
     for (const entry of entries) {
       const outcome = entry.derived
         ? entry.record
-        : attendanceOutcome(entry.record);
+        : attendanceOutcome(entry.record, now);
       if (outcome.overtimeMinutes === null) summary.unknownOvertimeRecords++;
       summary.overtimeMinutes += outcome.payableOvertimeMinutes;
     }

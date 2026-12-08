@@ -5,9 +5,17 @@ import { DomainError } from "@/lib/errors";
 import { writeAudit } from "@/modules/audit/service";
 import { initialConfiguration } from "@/modules/daily-expenses/service";
 import { assertSuperAdmin, type Actor } from "@/modules/management/permissions";
+import {
+  officeAt,
+  type OfficeAssignmentShape,
+  type OfficePolicyVersionShape,
+} from "@/modules/office-history";
 import { reportRecords, type ReportRecord } from "@/modules/reports/service";
 import { shiftDate } from "@/modules/shifts/calculations";
-import { calculateSalaryAmounts, countSalaryPayableDays } from "./calculations";
+import {
+  calculateSalaryAmounts,
+  countSalaryPayableDaysByDate,
+} from "./calculations";
 import {
   salaryCalculateInputSchema,
   salaryEmployeeIdSchema,
@@ -36,10 +44,24 @@ const employeeSelect = {
   employeeCode: true,
   user: { select: { name: true, email: true, designation: true } },
   department: { select: { name: true } },
-  office: { select: { id: true, name: true, weekendDays: true } },
+  office: {
+    select: { id: true, name: true, timezone: true, weekendDays: true },
+  },
 } satisfies Prisma.EmployeeSelect;
 type SalaryEmployee = Prisma.EmployeeGetPayload<{
   select: typeof employeeSelect;
+}>;
+const officeAssignmentSelect = {
+  employeeId: true,
+  officeId: true,
+  startDate: true,
+  endDate: true,
+  office: {
+    select: { id: true, name: true, timezone: true, weekendDays: true },
+  },
+} satisfies Prisma.EmployeeOfficeAssignmentSelect;
+type SalaryOfficeAssignment = Prisma.EmployeeOfficeAssignmentGetPayload<{
+  select: typeof officeAssignmentSelect;
 }>;
 const settingInclude = {
   createdBy: { select: { id: true, name: true, email: true } },
@@ -112,8 +134,24 @@ export async function listSalaryEmployees(
   const filters = salaryQuerySchema.parse(query);
   const configuration = initialConfiguration();
   const today = shiftDate(now, configuration.timezone);
+  const todayDate = new Date(`${today}T00:00:00.000Z`);
   const where: Prisma.EmployeeWhereInput = {
-    ...(filters.officeId ? { officeId: filters.officeId } : {}),
+    ...(filters.officeId
+      ? {
+          OR: [
+            { officeId: filters.officeId },
+            {
+              officeAssignments: {
+                some: {
+                  officeId: filters.officeId,
+                  startDate: { lte: todayDate },
+                  OR: [{ endDate: null }, { endDate: { gte: todayDate } }],
+                },
+              },
+            },
+          ],
+        }
+      : {}),
     ...(filters.departmentId ? { departmentId: filters.departmentId } : {}),
     ...(filters.search
       ? {
@@ -268,20 +306,51 @@ async function salarySources(
     salaryCalculateInputSchema.parse(input);
   const configuration = initialConfiguration();
   const today = shiftDate(now, configuration.timezone);
-  const [employees, settings, records] = await Promise.all([
-    db.employee.findMany({
-      where: { id: { in: employeeIds } },
-      select: employeeSelect,
-      take: employeeIds.length,
-    }),
-    effectiveSettings(employeeIds, period),
-    reportRecords(
-      actor,
-      { from, to, format: "json", page: 1, pageSize: 100 },
-      now,
-      employeeIds,
-    ),
-  ]);
+  const [employees, settings, records, officeAssignments, policyVersions] =
+    await Promise.all([
+      db.employee.findMany({
+        where: { id: { in: employeeIds } },
+        select: employeeSelect,
+        take: employeeIds.length,
+      }),
+      effectiveSettings(employeeIds, period),
+      reportRecords(
+        actor,
+        { from, to, format: "json", page: 1, pageSize: 100 },
+        now,
+        employeeIds,
+      ),
+      db.employeeOfficeAssignment.findMany({
+        where: {
+          employeeId: { in: employeeIds },
+          startDate: { lte: new Date(`${to}T00:00:00.000Z`) },
+          OR: [
+            { endDate: null },
+            { endDate: { gte: new Date(`${from}T00:00:00.000Z`) } },
+          ],
+        },
+        select: officeAssignmentSelect,
+        orderBy: [{ startDate: "asc" }, { id: "asc" }],
+      }),
+      db.officePolicyVersion.findMany({
+        where: {
+          effectiveDate: { lte: new Date(`${to}T00:00:00.000Z`) },
+        },
+        select: {
+          officeId: true,
+          effectiveDate: true,
+          timezone: true,
+          weekendDays: true,
+        },
+        orderBy: [{ effectiveDate: "asc" }, { id: "asc" }],
+      }),
+    ]);
+  const assignmentsByEmployee = new Map<string, SalaryOfficeAssignment[]>();
+  for (const assignment of officeAssignments) {
+    const assignments = assignmentsByEmployee.get(assignment.employeeId!) ?? [];
+    assignments.push(assignment);
+    assignmentsByEmployee.set(assignment.employeeId!, assignments);
+  }
   const byId = new Map(employees.map((employee) => [employee.id, employee]));
   const rows = new Map<string, ReportRecord[]>();
   for (const record of records) {
@@ -317,10 +386,32 @@ async function salarySources(
     const statusCounts: Record<string, number> = {};
     for (const row of attendance)
       statusCounts[row.status] = (statusCounts[row.status] ?? 0) + 1;
-    const days = countSalaryPayableDays(from, to, employee.office.weekendDays);
+    const assignments = assignmentsByEmployee.get(employeeId) ?? [];
+    const relevantOfficeIds = new Set([
+      employee.office.id,
+      ...assignments.map((assignment) => assignment.officeId),
+    ]);
+    const relevantPolicies = policyVersions.filter((version) =>
+      relevantOfficeIds.has(version.officeId),
+    );
+    const days = countSalaryPayableDaysByDate(
+      from,
+      to,
+      (date) =>
+        officeAt(
+          employee.office,
+          assignments as OfficeAssignmentShape[],
+          relevantPolicies as OfficePolicyVersionShape[],
+          new Date(`${date}T00:00:00.000Z`),
+        ).weekendDays,
+    );
     return {
       reportDigest: salarySourceDigest(report),
-      officePolicyDigest: salarySourceDigest(employee.office),
+      officePolicyDigest: salarySourceDigest({
+        current: employee.office,
+        assignments,
+        policies: relevantPolicies,
+      }),
       employee: employeeDTO(employee),
       period,
       from,

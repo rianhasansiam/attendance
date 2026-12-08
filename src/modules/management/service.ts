@@ -22,6 +22,7 @@ import {
   saveHoliday,
   saveNetwork,
   saveOffice,
+  saveOfficeAssignment,
   saveShift,
 } from "./catalog";
 import { assertSuperAdmin, type Actor } from "./permissions";
@@ -50,6 +51,7 @@ export const resourceSchema = z.enum([
   "networks",
   "shifts",
   "assignments",
+  "office-assignments",
   "devices",
   "leaves",
   "holidays",
@@ -231,6 +233,23 @@ export async function listRecords(
       ]);
       break;
     }
+    case "office-assignments": {
+      const where = q ? { employee: employeeName(q) } : {};
+      result = await Promise.all([
+        db.employeeOfficeAssignment.findMany({
+          where,
+          include: {
+            employee: { include: employeeInclude },
+            office: true,
+            createdBy: { select: publicUserSelect },
+          },
+          orderBy: [{ startDate: "desc" }, { id: "desc" }],
+          ...window,
+        }),
+        db.employeeOfficeAssignment.count({ where }),
+      ]);
+      break;
+    }
     case "devices": {
       const where = q ? { employee: employeeName(q) } : {};
       result = await Promise.all([
@@ -392,6 +411,16 @@ export async function getRecord(actor: Actor, resource: Resource, id: string) {
         include: { employee: { include: employeeInclude }, shift: true },
       });
       break;
+    case "office-assignments":
+      record = await db.employeeOfficeAssignment.findUnique({
+        where: { id },
+        include: {
+          employee: { include: employeeInclude },
+          office: true,
+          createdBy: { select: publicUserSelect },
+        },
+      });
+      break;
     case "devices":
       record = await db.webAuthnCredential.findUnique({
         where: { id },
@@ -464,6 +493,8 @@ export async function createRecord(
       return saveShift(actor, body);
     case "assignments":
       return saveAssignment(actor, body);
+    case "office-assignments":
+      return saveOfficeAssignment(actor, body);
     case "holidays":
       return saveHoliday(actor, body);
     case "drive-costs":
@@ -501,6 +532,8 @@ export async function updateRecord(
       return saveShift(actor, body, id);
     case "assignments":
       return saveAssignment(actor, body, id);
+    case "office-assignments":
+      return saveOfficeAssignment(actor, body, id);
     case "holidays":
       return saveHoliday(actor, body, id);
     case "drive-costs":

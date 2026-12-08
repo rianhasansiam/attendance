@@ -7,6 +7,7 @@ import { writeAudit } from "@/modules/audit/service";
 import { deleteIdentity } from "@/modules/management/delete-identity";
 import { authorizeRole, isEmployeeRole } from "@/modules/auth/authorization";
 import { hashPassword } from "@/modules/auth/password";
+import { configuredBusinessDate } from "@/modules/business-time";
 import {
   assertMayManageUser,
   assertSuperAdmin,
@@ -18,6 +19,10 @@ import {
   employeeUpdateSchema,
   idSchema,
 } from "@/modules/management/validation";
+import {
+  changeEmployeeOfficeAt,
+  ensureInitialOfficeAssignment,
+} from "@/modules/management/office-history";
 
 export const publicUserSelect = {
   id: true,
@@ -139,6 +144,13 @@ export async function createEmployee(
       data: { employeeCode, officeId, departmentId, userId: user.id },
       include: employeeInclude,
     });
+    await ensureInitialOfficeAssignment(
+      tx,
+      created.id,
+      officeId,
+      new Date(`${configuredBusinessDate()}T00:00:00.000Z`),
+      actor.id,
+    );
     await writeAudit(
       actor.id,
       "EMPLOYEE_CREATED",
@@ -195,6 +207,13 @@ export async function createEmployeeProfile(
           data: { ...data, userId: id },
           include: employeeInclude,
         });
+        await ensureInitialOfficeAssignment(
+          tx,
+          created.id,
+          data.officeId,
+          new Date(`${configuredBusinessDate()}T00:00:00.000Z`),
+          actor.id,
+        );
         await writeAudit(
           actor.id,
           "EMPLOYEE_PROFILE_CREATED",
@@ -349,7 +368,30 @@ export async function updateEmployee(
         403,
       );
     await validateAssignments(tx, input.officeId, input.departmentId);
-    const { name, email, status, role, ...employee } = input;
+    const {
+      name,
+      email,
+      status,
+      role,
+      officeId,
+      officeEffectiveDate,
+      ...employee
+    } = input;
+    const officeHistoryChanged =
+      officeEffectiveDate !== undefined ||
+      (officeId !== undefined && officeId !== previous.officeId);
+    if (officeHistoryChanged) {
+      await changeEmployeeOfficeAt(
+        tx,
+        id,
+        officeId ?? previous.officeId,
+        new Date(
+          `${officeEffectiveDate ?? configuredBusinessDate()}T00:00:00.000Z`,
+        ),
+        actor.id,
+        new Date(`${configuredBusinessDate()}T00:00:00.000Z`),
+      );
+    }
     // An email change resets every sign-in method and requires fresh verification.
     if (email && email !== previous.user.email) {
       await tx.passwordResetToken.deleteMany({

@@ -5,6 +5,8 @@ import { authorizeRole } from "@/modules/auth/authorization";
 import { DomainError } from "@/lib/errors";
 import { writeAudit } from "@/modules/audit/service";
 import { calculateDriveCost } from "@/modules/drive-costs/calculations";
+import { configuredBusinessDate } from "@/modules/business-time";
+import { syncCurrentEmployeeOffice } from "./office-history";
 import { assertSuperAdmin, type Actor } from "./permissions";
 import {
   assignmentSchema,
@@ -13,6 +15,7 @@ import {
   driveCostUpdateSchema,
   holidaySchema,
   networkSchema,
+  officeAssignmentSchema,
   officeSchema,
   policySchema,
   shiftSchema,
@@ -70,24 +73,128 @@ export async function saveOffice(actor: Actor, raw: unknown, id?: string) {
   const input = id
     ? officeSchema.partial().parse(raw)
     : officeSchema.parse({ ...defaults, ...zObject(raw) });
+  const createInput = id ? null : officeSchema.parse(input);
+  const createData = createInput
+    ? {
+        name: createInput.name,
+        address: createInput.address,
+        latitude: createInput.latitude,
+        longitude: createInput.longitude,
+        geofenceRadiusMeters: createInput.geofenceRadiusMeters,
+        timezone: createInput.timezone,
+        active: createInput.active,
+        requireWebAuthn: createInput.requireWebAuthn,
+        requireGeofence: createInput.requireGeofence,
+        requireOfficeNetwork: createInput.requireOfficeNetwork,
+        requireApprovedDevice: createInput.requireApprovedDevice,
+        maximumGpsAccuracyMeters: createInput.maximumGpsAccuracyMeters,
+        weekendDays: createInput.weekendDays,
+      }
+    : null;
+  const effectiveDate = input.effectiveDate ?? configuredBusinessDate();
+  if (!id && effectiveDate > configuredBusinessDate())
+    throw new DomainError(
+      "INVALID_EFFECTIVE_DATE",
+      "A new office's initial policy cannot start in the future.",
+      409,
+    );
   return db.$transaction(async (tx) => {
+    if (id)
+      await tx.$queryRaw`SELECT id FROM "Office" WHERE id = ${id} FOR UPDATE`;
     const previous = id ? await tx.office.findUnique({ where: { id } }) : null;
     if (id && !previous) throw missing();
+    const {
+      effectiveDate: inputEffectiveDate,
+      timezone,
+      weekendDays,
+      ...otherFields
+    } = input;
+    void inputEffectiveDate;
+    const policyChanged = timezone !== undefined || weekendDays !== undefined;
     const result = id
-      ? await tx.office.update({ where: { id }, data: input })
-      : await tx.office.create({ data: officeSchema.parse(input) });
-    if (previous && previous.timezone !== result.timezone)
+      ? Object.keys(otherFields).length
+        ? await tx.office.update({
+            where: { id },
+            data: {
+              ...otherFields,
+              // Policy changes are versioned below. Do not let a historical or
+              // future edit rewrite today's fast-path policy.
+            },
+          })
+        : previous!
+      : await tx.office.create({
+          data: createData!,
+        });
+    let current = result;
+    let policyVersion = null;
+    let previousPolicyVersion = null;
+    if (!id) {
+      policyVersion = await tx.officePolicyVersion.create({
+        data: {
+          officeId: result.id,
+          effectiveDate: utcDate(effectiveDate),
+          timezone: result.timezone,
+          weekendDays: result.weekendDays,
+          createdById: actor.id,
+        },
+      });
+    } else if (id && policyChanged) {
+      const previousOffice = previous!;
+      const versionDate = utcDate(effectiveDate);
+      previousPolicyVersion = await tx.officePolicyVersion.findUnique({
+        where: {
+          officeId_effectiveDate: {
+            officeId: result.id,
+            effectiveDate: versionDate,
+          },
+        },
+      });
+      policyVersion = await tx.officePolicyVersion.upsert({
+        where: {
+          officeId_effectiveDate: {
+            officeId: result.id,
+            effectiveDate: versionDate,
+          },
+        },
+        update: {
+          timezone: timezone ?? previousOffice.timezone,
+          weekendDays: weekendDays ?? previousOffice.weekendDays,
+          createdById: actor.id,
+        },
+        create: {
+          officeId: result.id,
+          effectiveDate: versionDate,
+          timezone: timezone ?? previousOffice.timezone,
+          weekendDays: weekendDays ?? previousOffice.weekendDays,
+          createdById: actor.id,
+        },
+      });
+      const today = utcDate(configuredBusinessDate());
+      const effective = await tx.officePolicyVersion.findFirst({
+        where: { officeId: result.id, effectiveDate: { lte: today } },
+        orderBy: [{ effectiveDate: "desc" }, { id: "desc" }],
+      });
+      if (effective)
+        current = await tx.office.update({
+          where: { id: result.id },
+          data: {
+            timezone: effective.timezone,
+            weekendDays: effective.weekendDays,
+          },
+        });
+    }
+    if (previous && previous.timezone !== current.timezone)
       await tx.shift.updateMany({
-        where: { officeId: result.id },
-        data: { timezone: result.timezone },
+        where: { officeId: current.id },
+        data: { timezone: current.timezone },
       });
     await writeAudit(
       actor.id,
       id ? "OFFICE_UPDATED" : "OFFICE_CREATED",
       "Office",
-      result.id,
+      current.id,
       previous ?? undefined,
-      result,
+      current,
       tx,
     );
     if (
@@ -101,20 +208,31 @@ export async function saveOffice(actor: Actor, raw: unknown, id?: string) {
       ].some(
         (key) =>
           previous[key as keyof typeof previous] !==
-          result[key as keyof typeof result],
+          current[key as keyof typeof current],
       )
     ) {
       await writeAudit(
         actor.id,
         "ATTENDANCE_POLICY_MODIFIED",
         "Office",
-        result.id,
+        current.id,
         previous,
-        result,
+        current,
         tx,
       );
     }
-    return result;
+    if (policyVersion) {
+      await writeAudit(
+        actor.id,
+        "ATTENDANCE_POLICY_VERSIONED",
+        "OfficePolicyVersion",
+        policyVersion.id,
+        previousPolicyVersion ?? undefined,
+        policyVersion,
+        tx,
+      );
+    }
+    return current;
   });
 }
 
@@ -233,6 +351,13 @@ export async function saveAssignment(actor: Actor, raw: unknown, id?: string) {
           "This employee was deleted. The shift assignment is retained as history.",
           409,
         );
+      if (previous?.employeeId && previous.employeeId !== input.employeeId)
+        throw new DomainError(
+          "EMPLOYEE_ASSIGNMENT_IMMUTABLE",
+          "A shift assignment cannot be moved to another employee.",
+          409,
+        );
+      await tx.$queryRaw`SELECT id FROM "Employee" WHERE id = ${input.employeeId} FOR UPDATE`;
       const employee = await tx.employee.findUnique({
         where: { id: input.employeeId },
         include: { user: true },
@@ -245,17 +370,36 @@ export async function saveAssignment(actor: Actor, raw: unknown, id?: string) {
         );
       if (!shift?.active)
         throw new DomainError("SHIFT_UNAVAILABLE", "Choose an active shift.");
-      if (shift.officeId && shift.officeId !== employee.officeId)
-        throw new DomainError(
-          "SHIFT_OFFICE_MISMATCH",
-          "Choose a shift for this employee's office.",
-          409,
+      if (shift.officeId) {
+        const officeAssignments = await tx.employeeOfficeAssignment.findMany({
+          where: {
+            employeeId: employee.id,
+            startDate: {
+              lte: endDate ?? new Date("9999-12-31T00:00:00.000Z"),
+            },
+            OR: [{ endDate: null }, { endDate: { gte: startDate } }],
+          },
+          select: { officeId: true },
+        });
+        const officeIds = new Set(
+          officeAssignments.length
+            ? officeAssignments.map((assignment) => assignment.officeId)
+            : [employee.officeId],
         );
+        if (!officeIds.has(shift.officeId))
+          throw new DomainError(
+            "SHIFT_OFFICE_MISMATCH",
+            "Choose a shift for the employee's office during this assignment.",
+            409,
+          );
+      }
       const overlap = await tx.employeeShift.findFirst({
         where: {
           employeeId: input.employeeId,
           ...(id ? { id: { not: id } } : {}),
-          ...(endDate ? { startDate: { lte: endDate } } : {}),
+          startDate: {
+            lte: endDate ?? new Date("9999-12-31T00:00:00.000Z"),
+          },
           OR: [{ endDate: null }, { endDate: { gte: startDate } }],
         },
       });
@@ -278,6 +422,98 @@ export async function saveAssignment(actor: Actor, raw: unknown, id?: string) {
         actor.id,
         "SHIFT_ASSIGNED",
         "EmployeeShift",
+        result.id,
+        previous ?? undefined,
+        result,
+        tx,
+      );
+      return result;
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+export async function saveOfficeAssignment(
+  actor: Actor,
+  raw: unknown,
+  id?: string,
+) {
+  authorizeRole(actor.role, "ADMIN");
+  const input = officeAssignmentSchema.parse(raw);
+  const startDate = utcDate(input.startDate);
+  const endDate = input.endDate ? utcDate(input.endDate) : null;
+  return db.$transaction(
+    async (tx) => {
+      const previous = id
+        ? await tx.employeeOfficeAssignment.findUnique({ where: { id } })
+        : null;
+      if (id && !previous) throw missing();
+      if (previous && !previous.employeeId)
+        throw new DomainError(
+          "EMPLOYEE_DELETED",
+          "This employee assignment is retained as history and cannot be moved.",
+          409,
+        );
+      if (previous?.employeeId && previous.employeeId !== input.employeeId)
+        throw new DomainError(
+          "EMPLOYEE_ASSIGNMENT_IMMUTABLE",
+          "An office history row cannot be moved to another employee.",
+          409,
+        );
+      await tx.$queryRaw`SELECT id FROM "Employee" WHERE id = ${input.employeeId} FOR UPDATE`;
+      const employee = await tx.employee.findUnique({
+        where: { id: input.employeeId },
+        include: { user: true },
+      });
+      const office = await tx.office.findUnique({
+        where: { id: input.officeId },
+      });
+      if (!employee)
+        throw new DomainError(
+          "EMPLOYEE_UNAVAILABLE",
+          "Choose an existing employee.",
+        );
+      if (!office)
+        throw new DomainError(
+          "OFFICE_UNAVAILABLE",
+          "Choose an existing office.",
+        );
+      const today = utcDate(configuredBusinessDate());
+      const coversToday = startDate <= today && (!endDate || endDate >= today);
+      if (coversToday && !office.active)
+        throw new DomainError(
+          "OFFICE_UNAVAILABLE",
+          "The current office assignment must use an active office.",
+        );
+      const overlap = await tx.employeeOfficeAssignment.findFirst({
+        where: {
+          employeeId: input.employeeId,
+          ...(id ? { id: { not: id } } : {}),
+          startDate: { lte: endDate ?? new Date("9999-12-31T00:00:00.000Z") },
+          OR: [{ endDate: null }, { endDate: { gte: startDate } }],
+        },
+      });
+      if (overlap)
+        throw new DomainError(
+          "OVERLAPPING_OFFICE_ASSIGNMENT",
+          "This employee already has an office assignment during that date range.",
+          409,
+        );
+      const data = {
+        employeeId: input.employeeId,
+        officeId: input.officeId,
+        startDate,
+        endDate,
+        ...(id ? {} : { createdById: actor.id }),
+      };
+      const result = id
+        ? await tx.employeeOfficeAssignment.update({ where: { id }, data })
+        : await tx.employeeOfficeAssignment.create({ data });
+      await syncCurrentEmployeeOffice(tx, input.employeeId, today);
+      await writeAudit(
+        actor.id,
+        id ? "OFFICE_ASSIGNMENT_UPDATED" : "OFFICE_ASSIGNMENT_CREATED",
+        "EmployeeOfficeAssignment",
         result.id,
         previous ?? undefined,
         result,

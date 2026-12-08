@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { reportFilterSchema } from "@/modules/management/validation";
-import { addCalendarDays } from "@/modules/shifts/calculations";
+import { reportDateRange } from "./range";
 import type { ReportRecord } from "./service";
 import { resolveLocale } from "@/i18n/config";
 import { createReportTranslator } from "./translations";
@@ -33,8 +33,7 @@ export async function attendanceReportPdf(
       minutes: magnitude % 60,
     });
   };
-  const to = filters.to ?? now.toISOString().slice(0, 10);
-  const from = filters.from ?? addCalendarDays(to, -29);
+  const { from, to } = reportDateRange(filters, now);
   const subtitle = [
     t("attendance.dateRange", {
       from: date(new Date(`${from}T00:00:00Z`)),

@@ -433,6 +433,16 @@ export async function createAttendanceCorrection(
       });
       if (!employee)
         throw new DomainError("NOT_FOUND", "Employee not found.", 404);
+      const officeAssignment = await tx.employeeOfficeAssignment.findFirst({
+        where: {
+          employeeId: employee.id,
+          startDate: { lte: attendanceDate },
+          OR: [{ endDate: null }, { endDate: { gte: attendanceDate } }],
+        },
+        select: { officeId: true },
+        orderBy: [{ startDate: "desc" }, { id: "desc" }],
+      });
+      const effectiveOfficeId = officeAssignment?.officeId ?? employee.officeId;
       const assignment = await tx.employeeShift.findFirst({
         where: {
           employeeId: employee.id,
@@ -448,7 +458,7 @@ export async function createAttendanceCorrection(
         );
       if (
         assignment.shift.officeId &&
-        assignment.shift.officeId !== employee.officeId
+        assignment.shift.officeId !== effectiveOfficeId
       )
         throw new DomainError(
           "SHIFT_OFFICE_MISMATCH",
@@ -486,7 +496,7 @@ export async function createAttendanceCorrection(
       const result = await tx.attendance.create({
         data: {
           employeeId: employee.id,
-          officeId: employee.officeId,
+          officeId: effectiveOfficeId,
           shiftId: assignment.shiftId,
           attendanceDate,
           ...data,

@@ -130,6 +130,18 @@ const dependencies: Partial<
       "Reports",
     ],
   },
+  "office-assignments": {
+    lists: ["employees"],
+    reference: "employees",
+    domains: [
+      "Profile",
+      "Attendance",
+      "OvertimeRequests",
+      "Salary",
+      "Dashboard",
+      "Reports",
+    ],
+  },
   networks: { lists: ["offices"], domains: ["Attendance"] },
   holidays: { domains: ["Attendance", "Dashboard", "Reports"] },
   devices: {

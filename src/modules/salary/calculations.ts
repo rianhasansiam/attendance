@@ -53,27 +53,39 @@ export function countSalaryPayableDays(
   to: string,
   configuredWeekendDays: readonly number[],
 ) {
+  return countSalaryPayableDaysByDate(from, to, () => configuredWeekendDays);
+}
+
+/** Count salary days when the weekend policy can change during the period. */
+export function countSalaryPayableDaysByDate(
+  from: string,
+  to: string,
+  weekendDaysAt: (date: string) => readonly number[],
+) {
   salaryRangeSchema.parse({ period: from.slice(0, 7), from, to });
-  if (
-    configuredWeekendDays.some(
-      (day) => !Number.isInteger(day) || day < 0 || day > 6,
-    ) ||
-    new Set(configuredWeekendDays).size !== configuredWeekendDays.length
-  )
-    throw new Error(
-      "Office weekend days must be unique weekday numbers from 0 to 6.",
-    );
-  const weekdays = [...configuredWeekendDays].sort((a, b) => a - b);
-  const weekends = new Set(weekdays);
   const weekendDates: string[] = [];
+  const configured = new Set<number>();
   let calendarDays = 0;
   for (
     const date = new Date(`${from}T00:00:00.000Z`);
     date.toISOString().slice(0, 10) <= to;
     date.setUTCDate(date.getUTCDate() + 1)
   ) {
+    const configuredWeekendDays = weekendDaysAt(
+      date.toISOString().slice(0, 10),
+    );
+    if (
+      configuredWeekendDays.some(
+        (day) => !Number.isInteger(day) || day < 0 || day > 6,
+      ) ||
+      new Set(configuredWeekendDays).size !== configuredWeekendDays.length
+    )
+      throw new Error(
+        "Office weekend days must be unique weekday numbers from 0 to 6.",
+      );
     calendarDays++;
-    if (weekends.has(date.getUTCDay()))
+    for (const day of configuredWeekendDays) configured.add(day);
+    if (configuredWeekendDays.includes(date.getUTCDay()))
       weekendDates.push(date.toISOString().slice(0, 10));
   }
   return {
@@ -81,6 +93,6 @@ export function countSalaryPayableDays(
     weekendDays: weekendDates.length,
     payableDays: calendarDays - weekendDates.length,
     weekendDates,
-    configuredWeekendDays: weekdays,
+    configuredWeekendDays: [...configured].sort((a, b) => a - b),
   };
 }

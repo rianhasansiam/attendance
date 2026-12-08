@@ -11,6 +11,7 @@ import { db } from "@/lib/db";
 import { getEnv } from "@/lib/env";
 import { DomainError } from "@/lib/errors";
 import { writeAudit } from "@/modules/audit/service";
+import { configuredBusinessDate } from "@/modules/business-time";
 import { measureServerTiming, type ServerTiming } from "@/lib/server-timing";
 import { locationSchema, verifyGeofence } from "@/modules/geofence/service";
 import {
@@ -130,7 +131,8 @@ export async function saveLateReason(
           "Attendance was not found.",
           404,
         );
-      const lateMinutes = attendanceArrival(record).actualLateMinutes;
+      const currentOutcome = attendanceOutcome(record);
+      const lateMinutes = currentOutcome.actualLateMinutes;
       if (!record.checkInAt || lateMinutes <= 0)
         throw new DomainError(
           "ATTENDANCE_NOT_LATE",
@@ -149,16 +151,39 @@ export async function saveLateReason(
       const createApproval = requestApproval && !record.lateApproval;
       if (record.lateReason !== null && !createApproval)
         return sanitizeAttendance(record);
+      const captureOpenPolicy =
+        record.ruleVersion === 1 &&
+        !record.checkOutAt &&
+        currentOutcome.scheduledStartAt &&
+        currentOutcome.scheduledEndAt &&
+        currentOutcome.requiredWorkMinutes != null &&
+        currentOutcome.unpaidBreakMinutes != null &&
+        currentOutcome.halfDayThresholdMinutes != null &&
+        currentOutcome.timezone != null
+          ? {
+              ruleVersion: 2,
+              scheduledStartAt: currentOutcome.scheduledStartAt,
+              scheduledEndAt: currentOutcome.scheduledEndAt,
+              requiredWorkMinutes: currentOutcome.requiredWorkMinutes,
+              unpaidBreakMinutes: currentOutcome.unpaidBreakMinutes,
+              halfDayThresholdMinutes: currentOutcome.halfDayThresholdMinutes,
+              shiftTimezone: currentOutcome.timezone,
+              lateMinutes,
+              status:
+                lateMinutes > 0 ? ("LATE" as const) : ("PRESENT" as const),
+            }
+          : null;
       const updated = await tx.attendance.update({
         where: { id: record.id },
         data: {
           lateReason: reason,
+          ...(captureOpenPolicy ?? {}),
           ...(createApproval
             ? {
                 lateApproval: {
                   create: {
                     checkInAt: record.checkInAt,
-                    scheduledStartAt: record.scheduledStartAt,
+                    scheduledStartAt: currentOutcome.scheduledStartAt,
                     lateMinutes,
                     reason,
                   },
@@ -270,9 +295,14 @@ function checkoutContext(attendance: CheckoutSource, now: Date) {
       "A valid duty schedule is required before checking out.",
       409,
     );
-  const timezone = attendance.shiftTimezone ?? attendance.shift.timezone;
+  const capturedPolicy = attendance.ruleVersion === 2;
+  const timezone = capturedPolicy
+    ? (attendance.shiftTimezone ?? attendance.shift.timezone)
+    : attendance.shift.timezone;
   const fallback =
-    !attendance.scheduledStartAt || !attendance.scheduledEndAt
+    !capturedPolicy ||
+    !attendance.scheduledStartAt ||
+    !attendance.scheduledEndAt
       ? getShiftWindow(
           now,
           { ...attendance.shift, timezone },
@@ -287,7 +317,7 @@ function checkoutContext(attendance: CheckoutSource, now: Date) {
     const workingTime = resolveWorkingTimePolicy(
       scheduledStartAt,
       scheduledEndAt,
-      attendance.ruleVersion === 2
+      capturedPolicy
         ? attendance.unpaidBreakMinutes!
         : attendance.shift.unpaidBreakMinutes,
     );
@@ -304,11 +334,12 @@ function checkoutContext(attendance: CheckoutSource, now: Date) {
       ruleVersion: 2,
       ...workingTime,
       halfDayThresholdMinutes:
-        attendance.halfDayThresholdMinutes ??
-        Math.min(
-          attendance.shift.halfDayThreshold,
-          workingTime.requiredWorkMinutes,
-        ),
+        capturedPolicy && attendance.halfDayThresholdMinutes != null
+          ? attendance.halfDayThresholdMinutes
+          : Math.min(
+              attendance.shift.halfDayThreshold,
+              workingTime.requiredWorkMinutes,
+            ),
       shiftTimezone: timezone,
     };
   } catch {
@@ -366,7 +397,7 @@ export async function previewCheckout(actor: EmployeeActor) {
     attendance!.checkInAt!,
     serverTime,
     captured.halfDayThresholdMinutes,
-    attendance!.lateMinutes,
+    arrival.actualLateMinutes,
     captured.scheduledEndAt,
     captured,
   );
@@ -419,10 +450,26 @@ export async function recordAttendance(
     const initialOffice = await measureServerTiming(
       timing,
       "initial_policy",
-      () =>
-        db.office.findUniqueOrThrow({
-          where: { id: actor.employee.officeId },
-        }),
+      async () => {
+        const businessDate = new Date(
+          `${configuredBusinessDate()}T00:00:00.000Z`,
+        );
+        const assignment = await db.employeeOfficeAssignment.findFirst({
+          where: {
+            employeeId: actor.employee.id,
+            startDate: { lte: businessDate },
+            OR: [{ endDate: null }, { endDate: { gte: businessDate } }],
+          },
+          include: { office: true },
+          orderBy: [{ startDate: "desc" }, { id: "desc" }],
+        });
+        return (
+          assignment?.office ??
+          db.office.findUniqueOrThrow({
+            where: { id: actor.employee.officeId },
+          })
+        );
+      },
     );
     const initialPolicy = resolveAttendancePolicy(initialOffice);
     let challenge: string | undefined;
@@ -456,7 +503,7 @@ export async function recordAttendance(
                   tx.$queryRaw`SELECT id FROM "Employee" WHERE id = ${actor.employee.id} FOR UPDATE`,
               );
               const now = new Date();
-              const employee = await measureServerTiming(
+              let employee = await measureServerTiming(
                 timing,
                 "authoritative_reads",
                 () =>
@@ -472,6 +519,33 @@ export async function recordAttendance(
                     },
                   }),
               );
+              const businessDate = new Date(
+                `${configuredBusinessDate(now)}T00:00:00.000Z`,
+              );
+              const currentOfficeAssignment =
+                await tx.employeeOfficeAssignment.findFirst({
+                  where: {
+                    employeeId: employee.id,
+                    startDate: { lte: businessDate },
+                    OR: [{ endDate: null }, { endDate: { gte: businessDate } }],
+                  },
+                  include: { office: { include: { networks: true } } },
+                  orderBy: [{ startDate: "desc" }, { id: "desc" }],
+                });
+              if (
+                currentOfficeAssignment &&
+                currentOfficeAssignment.officeId !== employee.officeId
+              ) {
+                await tx.employee.update({
+                  where: { id: employee.id },
+                  data: { officeId: currentOfficeAssignment.officeId },
+                });
+                employee = {
+                  ...employee,
+                  officeId: currentOfficeAssignment.officeId,
+                  office: currentOfficeAssignment.office,
+                };
+              }
               if (employee.user.status !== "ACTIVE")
                 throw new DomainError(
                   "USER_INACTIVE",
@@ -725,6 +799,11 @@ export async function recordAttendance(
                       data: {
                         checkOutAt: now,
                         ...timePolicy,
+                        // A legacy open row may have been recorded under a
+                        // different grace policy. Once checkout captures the
+                        // current schedule, persist the same derived arrival
+                        // fact used by every display/payroll projection.
+                        lateMinutes: arrival!.actualLateMinutes,
                         checkOutLatitude: location?.latitude,
                         checkOutLongitude: location?.longitude,
                         checkOutAccuracy: location?.accuracy,
@@ -735,7 +814,7 @@ export async function recordAttendance(
                           existing!.checkInAt!,
                           now,
                           timePolicy.halfDayThresholdMinutes,
-                          existing!.lateMinutes,
+                          arrival!.actualLateMinutes,
                           timePolicy.scheduledEndAt,
                           timePolicy,
                         ),
@@ -867,29 +946,41 @@ export async function employeeDashboard(
   actor: EmployeeActor,
   headers: Headers,
 ) {
+  const now = new Date();
+  const businessDate = new Date(`${configuredBusinessDate(now)}T00:00:00.000Z`);
   const employee = await db.employee.findUniqueOrThrow({
     where: { id: actor.employee.id },
     include: {
       user: { select: { name: true, email: true, image: true } },
       department: true,
       office: { include: { networks: true } },
+      officeAssignments: {
+        where: {
+          startDate: { lte: businessDate },
+          OR: [{ endDate: null }, { endDate: { gte: businessDate } }],
+        },
+        include: { office: { include: { networks: true } } },
+        orderBy: [{ startDate: "desc" }, { id: "desc" }],
+        take: 1,
+      },
       shifts: { include: { shift: true }, orderBy: { startDate: "desc" } },
     },
   });
-  const now = new Date();
+  const effectiveOffice =
+    employee.officeAssignments[0]?.office ?? employee.office;
   const assignment = resolveShiftAssignment(employee.shifts, now);
   const assignedWindow = assignment
     ? getShiftWindow(now, assignment.shift)
     : null;
   const day =
     assignedWindow?.attendanceDate ??
-    new Date(`${shiftDate(now, employee.office.timezone)}T00:00:00Z`);
+    new Date(`${shiftDate(now, effectiveOffice.timezone)}T00:00:00Z`);
   let assignedPolicy: WorkingTimePolicy | null = null;
   if (
     assignment &&
     assignedWindow &&
     (!assignment.shift.officeId ||
-      assignment.shift.officeId === employee.officeId)
+      assignment.shift.officeId === effectiveOffice.id)
   ) {
     try {
       assignedPolicy = resolveWorkingTimePolicy(
@@ -919,7 +1010,7 @@ export async function employeeDashboard(
     db.holiday.findFirst({
       where: {
         date: day,
-        OR: [{ officeId: employee.officeId }, { officeId: null }],
+        OR: [{ officeId: effectiveOffice.id }, { officeId: null }],
       },
     }),
     db.leave.findFirst({
@@ -942,12 +1033,12 @@ export async function employeeDashboard(
   const record =
     open ??
     records.find((record) => record.attendanceDate.getTime() === day.getTime());
-  const policy = resolveAttendancePolicy(employee.office);
+  const policy = resolveAttendancePolicy(effectiveOffice);
   const ip = extractClientIp(headers, getEnv());
   let networkVerified = !policy.requireOfficeNetwork;
   if (policy.requireOfficeNetwork) {
     try {
-      verifyOfficeNetwork(ip, employee.office.networks);
+      verifyOfficeNetwork(ip, effectiveOffice.networks);
       networkVerified = true;
     } catch {
       /* show a neutral actionable status */
@@ -957,7 +1048,7 @@ export async function employeeDashboard(
     ? "LEAVE"
     : holiday
       ? "HOLIDAY"
-      : employee.office.weekendDays.includes(day.getUTCDay())
+      : effectiveOffice.weekendDays.includes(day.getUTCDay())
         ? "WEEKEND"
         : "NOT_CHECKED_IN";
   return {
@@ -969,10 +1060,10 @@ export async function employeeDashboard(
         ? { id: employee.department.id, name: employee.department.name }
         : null,
       office: {
-        id: employee.office.id,
-        name: employee.office.name,
-        address: employee.office.address,
-        timezone: employee.office.timezone,
+        id: effectiveOffice.id,
+        name: effectiveOffice.name,
+        address: effectiveOffice.address,
+        timezone: effectiveOffice.timezone,
         policy,
       },
     },
@@ -1005,7 +1096,7 @@ export async function employeeDashboard(
                   )
                 : null,
             shiftTimezone:
-              assignment?.shift.timezone ?? employee.office.timezone,
+              assignment?.shift.timezone ?? effectiveOffice.timezone,
           }),
         },
     recent: records.map(sanitizeAttendance),

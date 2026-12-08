@@ -126,6 +126,8 @@ model User {
   assignedOfficeWork OfficeWorkTask[] @relation("OfficeWorkAssignee")
   createdOfficeWork OfficeWorkTask[] @relation("OfficeWorkCreator")
   workReports WorkReport[]
+  createdEmployeeOfficeAssignments EmployeeOfficeAssignment[] @relation("EmployeeOfficeAssignmentCreator")
+  createdOfficePolicyVersions OfficePolicyVersion[] @relation("OfficePolicyVersionCreator")
 }
 model Account {
   id String @id @default(cuid())
@@ -178,6 +180,7 @@ model Employee {
   department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   office Office @relation(fields: [officeId], references: [id], onDelete: Restrict)
   shifts EmployeeShift[]
+  officeAssignments EmployeeOfficeAssignment[]
   credentials WebAuthnCredential[]
   challenges WebAuthnChallenge[]
   attendances Attendance[]
@@ -213,6 +216,8 @@ model Office {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   employees Employee[]
+  employeeAssignments EmployeeOfficeAssignment[]
+  policyVersions OfficePolicyVersion[]
   networks OfficeNetwork[]
   attendances Attendance[]
   holidays Holiday[]
@@ -258,6 +263,42 @@ model EmployeeShift {
   shift Shift @relation(fields: [shiftId], references: [id], onDelete: Restrict)
   @@unique([employeeId, startDate])
   @@index([employeeId, endDate])
+}
+
+/// Effective-dated office ownership used for derived attendance and payroll
+/// days. Captured Attendance.officeId remains the immutable fact for punches.
+model EmployeeOfficeAssignment {
+  id String @id @default(cuid())
+  employeeId String?
+  officeId String
+  startDate DateTime @db.Date
+  endDate DateTime? @db.Date
+  createdById String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  employee Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  office Office @relation(fields: [officeId], references: [id], onDelete: Restrict)
+  createdBy User? @relation("EmployeeOfficeAssignmentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  @@unique([employeeId, startDate])
+  @@index([employeeId, endDate])
+  @@index([officeId, startDate, endDate])
+}
+
+/// Effective-dated timezone/weekend policy. The current Office fields remain
+/// a fast path for today's access checks; reports resolve this history by day.
+model OfficePolicyVersion {
+  id String @id @default(cuid())
+  officeId String
+  effectiveDate DateTime @db.Date
+  timezone String @db.VarChar(100)
+  weekendDays Int[]
+  createdById String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  office Office @relation(fields: [officeId], references: [id], onDelete: Restrict)
+  createdBy User? @relation("OfficePolicyVersionCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  @@unique([officeId, effectiveDate])
+  @@index([officeId, effectiveDate(sort: Desc)])
 }
 model WebAuthnCredential {
   id String @id @default(cuid())

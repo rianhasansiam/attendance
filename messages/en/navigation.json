@@ -14,6 +14,7 @@
   "networks": "Office networks",
   "shifts": "Shifts",
   "assignments": "Shift assignments",
+  "officeAssignments": "Office history",
   "holidays": "Holidays",
   "audit": "Audit log",
   "events": "Security events",

@@ -269,7 +269,7 @@ export function EmployeeDashboard() {
     reasonAttendance?.id &&
     reasonAttendance.checkInAt &&
     Number(reasonAttendance.lateMinutes) > 0 &&
-    !reasonAttendance.lateReason &&
+    !reasonAttendance.lateApprovalStatus &&
     reasonAttendance.id !== savedReasonId
       ? reasonAttendance
       : null;
@@ -297,6 +297,9 @@ export function EmployeeDashboard() {
         attendance={pendingReason}
         onClose={closeReason}
         onSaved={saveReason}
+        requestApprovalInitially={Boolean(
+          pendingReason.lateReason && !pendingReason.lateApprovalStatus,
+        )}
       />
     ) : null;
   const overtimeDialog = checkoutPreview ? (
@@ -810,12 +813,19 @@ export function EmployeeHistory() {
   const to = params.get("to") || "";
   const page = pageFromSearch(params.get("page"), 10000);
   const setPage = (page: number) => update({ page });
+  const [lateReasonAttendance, setLateReasonAttendance] =
+    useState<DataRow | null>(null);
   const historyQuery = useEmployeeHistoryQuery(
     { page, ...(from ? { from } : {}), ...(to ? { to } : {}) },
-    useFreshness(),
+    useFreshness(true),
   );
   const { data, error, loading, refresh, isFetching } =
     useQueryView(historyQuery);
+  const records = items(data);
+  const canRequestLateApproval = (row: DataRow) =>
+    Boolean(
+      row.checkInAt && Number(row.lateMinutes) > 0 && !row.lateApprovalStatus,
+    );
   return (
     <>
       <PageHeader
@@ -827,6 +837,15 @@ export function EmployeeHistory() {
       <ErrorNotice message={error} />
       {postCheckout.feedback}
       {postCheckout.dialog}
+      {lateReasonAttendance && (
+        <LateReasonDialog
+          key={String(lateReasonAttendance.id)}
+          attendance={lateReasonAttendance}
+          onClose={() => setLateReasonAttendance(null)}
+          onSaved={() => setLateReasonAttendance(null)}
+          requestApprovalInitially={Boolean(lateReasonAttendance.lateReason)}
+        />
+      )}
       {isFetching && data && (
         <p className="muted" role="status">
           {t("history.refreshing")}
@@ -866,17 +885,33 @@ export function EmployeeHistory() {
           <Loading />
         ) : (
           <Table
-            rows={items(data)}
+            rows={records}
             columns={attendanceColumns}
             compactCards
             actions={
-              items(data).some(canRequestOvertime)
+              records.some(
+                (row) => canRequestOvertime(row) || canRequestLateApproval(row),
+              )
                 ? (row) => (
-                    <PostCheckoutOvertimeButton
-                      record={row}
-                      open={postCheckout.open}
-                      disabled={postCheckout.busy || isFetching}
-                    />
+                    <div className="buttons">
+                      {canRequestOvertime(row) && (
+                        <PostCheckoutOvertimeButton
+                          record={row}
+                          open={postCheckout.open}
+                          disabled={postCheckout.busy || isFetching}
+                        />
+                      )}
+                      {canRequestLateApproval(row) && (
+                        <button
+                          type="button"
+                          className="button small secondary"
+                          disabled={postCheckout.busy || isFetching}
+                          onClick={() => setLateReasonAttendance(row)}
+                        >
+                          {t("lateReason.requestApproval")}
+                        </button>
+                      )}
+                    </div>
                   )
                 : undefined
             }

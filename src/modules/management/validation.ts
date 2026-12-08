@@ -77,7 +77,10 @@ export const employeeSchema = employeeProfileSchema
   });
 export const employeeUpdateSchema = employeeProfileSchema
   .partial()
-  .extend({ status: statusSchema.optional() })
+  .extend({
+    status: statusSchema.optional(),
+    officeEffectiveDate: dateSchema.optional(),
+  })
   .strict();
 export const employeeProfileCreateSchema = employeeProfileSchema
   .pick({ employeeCode: true, officeId: true, departmentId: true })
@@ -113,6 +116,9 @@ export const officeSchema = z
       .max(7)
       .refine((days) => new Set(days).size === days.length)
       .default([0, 6]),
+    // This is an effective date for timezone/weekend policy, not a mutable
+    // Office column. Catalog writes strip it before updating the Office row.
+    effectiveDate: dateSchema.optional(),
   })
   .strict();
 export const networkSchema = z
@@ -188,6 +194,18 @@ export const assignmentSchema = z
   .object({
     employeeId: idSchema,
     shiftId: idSchema,
+    startDate: dateSchema,
+    endDate: dateSchema.nullable().optional(),
+  })
+  .strict()
+  .refine(
+    (value) => !value.endDate || value.endDate >= value.startDate,
+    "End date must be on or after start date.",
+  );
+export const officeAssignmentSchema = z
+  .object({
+    employeeId: idSchema,
+    officeId: idSchema,
     startDate: dateSchema,
     endDate: dateSchema.nullable().optional(),
   })

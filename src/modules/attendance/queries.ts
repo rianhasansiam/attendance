@@ -18,7 +18,16 @@ export const attendanceDisplaySelect = {
   unpaidBreakMinutes: true,
   halfDayThresholdMinutes: true,
   shiftTimezone: true,
-  shift: { select: { timezone: true } },
+  shift: {
+    select: {
+      timezone: true,
+      startTime: true,
+      endTime: true,
+      graceMinutes: true,
+      halfDayThreshold: true,
+      unpaidBreakMinutes: true,
+    },
+  },
   lateApproval: {
     select: {
       id: true,

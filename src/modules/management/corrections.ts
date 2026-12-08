@@ -64,20 +64,25 @@ export function calculateCorrection(
     );
   const unchangedArrival =
     checkInAt && previous.checkInAt?.getTime() === checkInAt.getTime();
+  const legacyOpen = !previous.checkOutAt && (previous.ruleVersion ?? 1) === 1;
   const fallbackWindow =
-    !previous.scheduledStartAt || !previous.scheduledEndAt
+    legacyOpen || !previous.scheduledStartAt || !previous.scheduledEndAt
       ? getShiftWindow(
           checkInAt ?? now,
           {
             ...previous.shift,
-            timezone: previous.shiftTimezone ?? previous.shift.timezone,
+            timezone: previous.shift.timezone,
           },
           previous.attendanceDate.toISOString().slice(0, 10),
         )
       : null;
   const window = {
-    startsAt: previous.scheduledStartAt ?? fallbackWindow!.startsAt,
-    endsAt: previous.scheduledEndAt ?? fallbackWindow!.endsAt,
+    startsAt: legacyOpen
+      ? fallbackWindow!.startsAt
+      : (previous.scheduledStartAt ?? fallbackWindow!.startsAt),
+    endsAt: legacyOpen
+      ? fallbackWindow!.endsAt
+      : (previous.scheduledEndAt ?? fallbackWindow!.endsAt),
   };
   if (
     checkInAt &&
@@ -92,7 +97,7 @@ export function calculateCorrection(
   // A checkout/status correction must not reinterpret an unchanged arrival
   // using grace or shift settings that were edited after attendance was recorded.
   const arrival = checkInAt
-    ? unchangedArrival && previous.lateMinutes !== undefined
+    ? unchangedArrival && previous.lateMinutes !== undefined && !legacyOpen
       ? {
           lateMinutes: previous.lateMinutes,
           status:
@@ -100,35 +105,46 @@ export function calculateCorrection(
         }
       : calculateCheckIn(
           checkInAt,
-          previous.scheduledStartAt ?? window.startsAt,
+          legacyOpen
+            ? window.startsAt
+            : (previous.scheduledStartAt ?? window.startsAt),
           previous.shift.graceMinutes,
         )
     : { lateMinutes: 0, status: "ABSENT" as const };
   // A completed legacy row has no historical schedule evidence. Editing its
   // punches/status must not silently turn today's Shift into a known snapshot.
   const legacyCompleted = previous.checkInAt && previous.checkOutAt;
-  const scheduledEndAt =
-    previous.scheduledEndAt ?? (legacyCompleted ? null : window.endsAt);
-  const scheduledStartAt =
-    previous.scheduledStartAt ?? (legacyCompleted ? null : window.startsAt);
+  const scheduledEndAt = legacyOpen
+    ? window.endsAt
+    : (previous.scheduledEndAt ?? (legacyCompleted ? null : window.endsAt));
+  const scheduledStartAt = legacyOpen
+    ? window.startsAt
+    : (previous.scheduledStartAt ?? (legacyCompleted ? null : window.startsAt));
   let workingTime: WorkingTimePolicy | undefined;
-  if (previous.ruleVersion === 2) {
+  if (previous.ruleVersion === 2 || (legacyOpen && checkInAt)) {
     try {
+      const legacyPolicy = legacyOpen && Boolean(checkInAt);
       if (
-        !previous.scheduledStartAt ||
-        !previous.scheduledEndAt ||
-        previous.requiredWorkMinutes == null ||
-        previous.unpaidBreakMinutes == null ||
-        previous.halfDayThresholdMinutes == null ||
-        !previous.shiftTimezone
+        !legacyPolicy &&
+        (!previous.scheduledStartAt ||
+          !previous.scheduledEndAt ||
+          previous.requiredWorkMinutes == null ||
+          previous.unpaidBreakMinutes == null ||
+          previous.halfDayThresholdMinutes == null ||
+          !previous.shiftTimezone)
       )
         throw new Error("Captured working-time policy is missing.");
       workingTime = resolveWorkingTimePolicy(
-        previous.scheduledStartAt,
-        previous.scheduledEndAt,
-        previous.unpaidBreakMinutes,
+        scheduledStartAt!,
+        scheduledEndAt!,
+        legacyPolicy
+          ? (previous.shift.unpaidBreakMinutes ?? 0)
+          : previous.unpaidBreakMinutes!,
       );
-      if (workingTime.requiredWorkMinutes !== previous.requiredWorkMinutes)
+      if (
+        !legacyPolicy &&
+        workingTime.requiredWorkMinutes !== previous.requiredWorkMinutes
+      )
         throw new Error(
           "Captured working-time policy does not match the schedule.",
         );
@@ -140,12 +156,18 @@ export function calculateCorrection(
       );
     }
   }
+  const halfDayThresholdMinutes = workingTime
+    ? Math.min(
+        previous.halfDayThresholdMinutes ?? previous.shift.halfDayThreshold,
+        workingTime.requiredWorkMinutes,
+      )
+    : (previous.halfDayThresholdMinutes ?? previous.shift.halfDayThreshold);
   const departure =
     checkInAt && checkOutAt
       ? calculateCheckOut(
           checkInAt,
           checkOutAt,
-          previous.halfDayThresholdMinutes ?? previous.shift.halfDayThreshold,
+          halfDayThresholdMinutes,
           arrival.lateMinutes,
           scheduledEndAt,
           workingTime,
@@ -174,11 +196,17 @@ export function calculateCorrection(
     workedMinutes: departure?.workedMinutes ?? 0,
     scheduledStartAt,
     scheduledEndAt,
-    ruleVersion: previous.ruleVersion ?? 1,
+    ruleVersion: legacyOpen && checkInAt ? 2 : (previous.ruleVersion ?? 1),
     requiredWorkMinutes: workingTime?.requiredWorkMinutes ?? null,
     unpaidBreakMinutes: workingTime?.unpaidBreakMinutes ?? null,
-    halfDayThresholdMinutes: previous.halfDayThresholdMinutes ?? null,
-    shiftTimezone: previous.shiftTimezone ?? null,
+    halfDayThresholdMinutes: workingTime
+      ? halfDayThresholdMinutes
+      : (previous.halfDayThresholdMinutes ?? null),
+    shiftTimezone: workingTime
+      ? legacyOpen
+        ? previous.shift.timezone
+        : (previous.shiftTimezone ?? previous.shift.timezone)
+      : (previous.shiftTimezone ?? null),
     overtimeMinutes: departure ? departure.overtimeMinutes : 0,
   };
 }

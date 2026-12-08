@@ -100,6 +100,7 @@
     "end": "结束",
     "grace": "宽限时间（分钟）",
     "assignments": "班次分配",
+    "officeAssignments": "办公室分配",
     "effectiveFrom": "生效日期",
     "effectiveUntil": "结束日期",
     "from": "开始日期",
@@ -211,6 +212,7 @@
     "networksDescription": "管理各办公室受信任的公网地址。",
     "shiftsDescription": "为日班与夜班设置清晰的工作安排。",
     "assignmentsDescription": "为员工分配合适的工作班次。",
+    "officeAssignmentsDescription": "按生效日期保存员工的办公室历史，用于报表和工资计算。",
     "holidaysDescription": "在日历中安排休息的日子。",
     "usersDescription": "管理每位用户的角色、账户状态及工作空间访问权限。",
     "devicesDescription": "审核团队用于考勤验证的设备。",
@@ -241,7 +243,10 @@
     "ongoingHint": "留空表示长期有效。",
     "allOfficesHint": "留空表示适用于所有办公室。",
     "unpaidBreakHint": "正常工时 = 排班时长减去无薪休息。08:30–17:30 休息 30 分钟 = 8 小时 30 分钟；09:00–17:30 休息 60 分钟 = 7 小时 30 分钟。",
-    "shiftOfficeHint": "此班次使用所选办公室的时区，只能分配给该办公室的员工。"
+    "shiftOfficeHint": "此班次使用所选办公室的时区，只能分配给该办公室的员工。",
+    "officeEffectiveDateHint": "留空表示今天变更当前分配。过去或未来的日期会保留报表和工资所需的办公室历史。",
+    "policyEffectiveDateHint": "留空表示今天应用时区和周末政策。过去的日期用于修复历史，未来日期稍后生效。",
+    "officeAssignmentHint": "报表会按考勤日期使用此历史分配来确定办公室时区和周末规则。"
   },
   "singular": {
     "employees": "员工",
@@ -250,6 +255,7 @@
     "networks": "网络",
     "shifts": "班次",
     "assignments": "班次分配",
+    "officeAssignments": "办公室分配",
     "holidays": "节假日",
     "users": "用户",
     "devices": "设备",

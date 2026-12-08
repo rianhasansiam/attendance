@@ -24,14 +24,20 @@ export function LateReasonDialog({
   attendance,
   onClose,
   onSaved,
+  requestApprovalInitially = false,
 }: {
   attendance: DataRow;
   onClose: () => void;
   onSaved: (attendance: DataRow) => void;
+  requestApprovalInitially?: boolean;
 }) {
   const t = useTranslations("employee");
-  const [reason, setReason] = useState("");
-  const [requestApproval, setRequestApproval] = useState(false);
+  const existingReason =
+    typeof attendance.lateReason === "string" ? attendance.lateReason : "";
+  const [reason, setReason] = useState(existingReason);
+  const [requestApproval, setRequestApproval] = useState(
+    requestApprovalInitially,
+  );
   const [saveReason, { isLoading: writing }] = useSaveLateReasonMutation();
   const dispatch = useAppDispatch();
   const [readDay, { isFetching: checking }] = useLazyEmployeeDayQuery();
@@ -130,6 +136,7 @@ export function LateReasonDialog({
             rows={4}
             value={reason}
             disabled={saving}
+            readOnly={Boolean(existingReason)}
             onChange={(event) => setReason(event.target.value)}
             aria-describedby="late-reason-description late-reason-limit"
             placeholder={t("lateReason.placeholder")}

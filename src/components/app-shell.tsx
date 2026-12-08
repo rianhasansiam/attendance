@@ -75,6 +75,11 @@ const adminNavigation = [
   { label: "networks", href: "networks", icon: Network },
   { label: "shifts", href: "shifts", icon: Clock3 },
   { label: "assignments", href: "assignments", icon: ClipboardList },
+  {
+    label: "officeAssignments",
+    href: "office-assignments",
+    icon: Building2,
+  },
   { label: "holidays", href: "holidays", icon: CalendarDays },
   { label: "audit", href: "audit", icon: ShieldCheck },
   { label: "events", href: "events", icon: ShieldCheck },

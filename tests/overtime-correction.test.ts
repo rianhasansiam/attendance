@@ -77,6 +77,54 @@ test("completed legacy corrections preserve unknown schedule and policy snapshot
   assert.equal(result.overtimeMinutes, null);
 });
 
+test("checking out a legacy open row captures the current schedule and arrival facts", () => {
+  const result = calculateCorrection(
+    {
+      attendanceDate: new Date("2026-11-12T00:00:00Z"),
+      checkInAt: new Date("2026-11-12T09:10:00Z"),
+      checkOutAt: null,
+      lateMinutes: 0,
+      // These legacy values are deliberately stale; the live shift is the
+      // authoritative policy for an open row being completed now.
+      scheduledStartAt: new Date("2026-11-12T08:00:00Z"),
+      scheduledEndAt: new Date("2026-11-12T17:00:00Z"),
+      ruleVersion: 1,
+      requiredWorkMinutes: null,
+      unpaidBreakMinutes: null,
+      halfDayThresholdMinutes: null,
+      shiftTimezone: null,
+      shift: {
+        startTime: "09:00",
+        endTime: "18:00",
+        timezone: "UTC",
+        graceMinutes: 5,
+        halfDayThreshold: 300,
+        unpaidBreakMinutes: 30,
+      },
+    },
+    {
+      checkOutAt: "2026-11-12T19:01:00Z",
+      reason: "Complete an open legacy attendance with current policy.",
+    },
+    new Date("2026-11-12T20:00:00Z"),
+  );
+  assert.equal(result.ruleVersion, 2);
+  assert.equal(result.lateMinutes, 10);
+  assert.equal(result.requiredWorkMinutes, 510);
+  assert.equal(result.unpaidBreakMinutes, 30);
+  assert.equal(result.halfDayThresholdMinutes, 300);
+  assert.equal(result.overtimeMinutes, 51);
+  assert.equal(
+    result.scheduledStartAt?.toISOString(),
+    "2026-11-12T09:00:00.000Z",
+  );
+  assert.equal(
+    result.scheduledEndAt?.toISOString(),
+    "2026-11-12T18:00:00.000Z",
+  );
+  assert.equal(result.shiftTimezone, "UTC");
+});
+
 test("a correction rejects missing or contradictory new work-policy snapshots", () => {
   for (const invalid of [
     { requiredWorkMinutes: null },

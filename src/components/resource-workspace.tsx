@@ -666,6 +666,11 @@ export function AdminResource({
         (value === null || value === editing?.role)
       )
         continue;
+      if (
+        value === "" &&
+        ["effectiveDate", "officeEffectiveDate"].includes(field.name)
+      )
+        continue;
       payload[field.name] =
         field.type === "checkbox"
           ? form.has(field.name)

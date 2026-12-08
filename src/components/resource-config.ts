@@ -121,6 +121,13 @@ export function getResourceConfigs(
         { name: "employeeCode", label: t("labels.employeeId"), required: true },
         office,
         {
+          name: "officeEffectiveDate",
+          label: t("labels.effectiveFrom"),
+          type: "date",
+          create: false,
+          hint: t("fields.officeEffectiveDateHint"),
+        },
+        {
           name: "departmentId",
           label: t("labels.department"),
           type: "select",
@@ -192,6 +199,13 @@ export function getResourceConfigs(
           required: true,
         },
         timezone,
+        {
+          name: "effectiveDate",
+          label: t("labels.effectiveFrom"),
+          type: "date",
+          create: false,
+          hint: t("fields.policyEffectiveDateHint"),
+        },
         {
           name: "maximumGpsAccuracyMeters",
           label: t("labels.maximumGpsUncertainty"),
@@ -354,6 +368,40 @@ export function getResourceConfigs(
         { key: "startDate", label: t("labels.from"), format: "date" },
         { key: "endDate", label: t("labels.until"), format: "date" },
       ],
+    },
+    "office-assignments": {
+      title: t("labels.officeAssignments"),
+      singular: t("singular.officeAssignments"),
+      description: t("resources.officeAssignmentsDescription"),
+      fields: [
+        {
+          name: "employeeId",
+          label: t("labels.employee"),
+          type: "select",
+          resource: "employees",
+          required: true,
+        },
+        { ...office, hint: t("fields.officeAssignmentHint") },
+        {
+          name: "startDate",
+          label: t("labels.effectiveFrom"),
+          type: "date",
+          required: true,
+        },
+        {
+          name: "endDate",
+          label: t("labels.effectiveUntil"),
+          type: "date",
+          hint: t("fields.ongoingHint"),
+        },
+      ],
+      columns: [
+        { key: "employee.user.name", label: t("labels.employee") },
+        { key: "office.name", label: t("labels.office") },
+        { key: "startDate", label: t("labels.from"), format: "date" },
+        { key: "endDate", label: t("labels.until"), format: "date" },
+      ],
+      noDelete: true,
     },
     holidays: {
       title: t("labels.holidays"),

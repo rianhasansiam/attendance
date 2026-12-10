@@ -437,23 +437,29 @@ integration(
 );
 
 integration(
-  "a corrected credited request becomes stale and cannot be approved",
+  "a corrected credited request synchronizes its facts and remains reviewable",
   async () => {
     const f = await fixture({ lateStatus: "APPROVED" });
     await submitOvertimeRequest(f.actor, f.attendance.id, { reason });
     const request = (await saved(f)).overtimeRequest!;
+    const correctedCheckout = new Date(
+      f.attendance.checkOutAt!.getTime() + 60_000,
+    );
     await correctAttendance(f.reviewer, f.attendance.id, {
-      checkOutAt: new Date(
-        f.attendance.checkOutAt!.getTime() + 60_000,
-      ).toISOString(),
+      checkOutAt: correctedCheckout.toISOString(),
       reason: "Corrected the recorded checkout time.",
     });
-    await assert.rejects(
-      () =>
-        reviewOvertimeRequest(f.reviewer, request.id, { status: "APPROVED" }),
-      { code: "ATTENDANCE_CHANGED" },
+    const synchronized = (await saved(f)).overtimeRequest!;
+    assert.equal(
+      synchronized.checkOutAt.getTime(),
+      correctedCheckout.getTime(),
     );
-    assert.equal(attendanceOutcome(await saved(f)).approvedOvertimeMinutes, 0);
+    assert.equal(synchronized.requestedMinutes, request.requestedMinutes + 1);
+    await reviewOvertimeRequest(f.reviewer, request.id, { status: "APPROVED" });
+    assert.equal(
+      attendanceOutcome(await saved(f)).approvedOvertimeMinutes,
+      synchronized.requestedMinutes,
+    );
   },
 );
 

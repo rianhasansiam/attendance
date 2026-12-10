@@ -517,7 +517,7 @@ integration(
 );
 
 integration(
-  "corrections invalidate approval and stale pending requests can only be rejected",
+  "corrections synchronize overtime facts and preserve the request decision",
   async () => {
     const admin = await reviewer();
     for (const approved of [false, true]) {
@@ -528,24 +528,52 @@ integration(
       });
       if (approved)
         await reviewOvertimeRequest(admin, request.id, { status: "APPROVED" });
-      await correctAttendance(admin, f.attendance.id, {
-        checkOutAt: new Date(
-          request.checkOutAt.getTime() - 60_000,
-        ).toISOString(),
+      const correctedCheckout = new Date(request.checkOutAt.getTime() - 60_000);
+      const corrected = await correctAttendance(admin, f.attendance.id, {
+        checkOutAt: correctedCheckout.toISOString(),
         reason: "Corrected a recorded checkout timestamp.",
       });
-      assert.equal((await report(f, admin)).summary.overtimeMinutes, 0);
-      const historical = await db.overtimeRequest.findUniqueOrThrow({
+      assert.equal(
+        corrected.overtimeRequest?.checkOutAt.getTime(),
+        correctedCheckout.getTime(),
+      );
+      const synchronized = await db.overtimeRequest.findUniqueOrThrow({
         where: { id: request.id },
       });
-      assert.equal(historical.status, approved ? "APPROVED" : "PENDING");
+      assert.equal(synchronized.status, approved ? "APPROVED" : "PENDING");
+      assert.equal(
+        synchronized.checkOutAt.getTime(),
+        correctedCheckout.getTime(),
+      );
+      assert.equal(synchronized.requestedMinutes, request.requestedMinutes - 1);
+      assert.equal(
+        await db.attendanceEvent.count({
+          where: {
+            attendanceId: f.attendance.id,
+            type: "OVERTIME_REQUEST_SYNCED",
+          },
+        }),
+        1,
+      );
+      assert.equal(
+        await db.auditLog.count({
+          where: {
+            resourceId: request.id,
+            action: "OVERTIME_REQUEST_SYNCED",
+          },
+        }),
+        1,
+      );
+      assert.equal(
+        (await report(f, admin)).summary.overtimeMinutes,
+        approved ? synchronized.requestedMinutes : 0,
+      );
       if (!approved) {
-        await assert.rejects(
-          reviewOvertimeRequest(admin, request.id, { status: "APPROVED" }),
-          (error: unknown) =>
-            error instanceof DomainError && error.code === "ATTENDANCE_CHANGED",
+        await reviewOvertimeRequest(admin, request.id, { status: "APPROVED" });
+        assert.equal(
+          (await report(f, admin)).summary.overtimeMinutes,
+          synchronized.requestedMinutes,
         );
-        await reviewOvertimeRequest(admin, request.id, { status: "REJECTED" });
       }
     }
   },

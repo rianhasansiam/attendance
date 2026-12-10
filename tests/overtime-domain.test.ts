@@ -646,7 +646,7 @@ test("open attendance distinguishes progress from missing checkout without short
   );
 });
 
-test("corrected punches, schedule boundaries, or work-policy snapshots invalidate approval", () => {
+test("unsynchronized punches, schedule boundaries, or work-policy snapshots invalidate approval", () => {
   for (const changed of [
     { checkInAt: new Date(checkInAt.getTime() + 1) },
     { checkOutAt: checkout(76) },

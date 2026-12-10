@@ -402,7 +402,7 @@ model OvertimeRequest {
   id String @id @default(cuid())
   attendanceId String @unique
   status OvertimeRequestStatus @default(PENDING)
-  /// Immutable attendance facts; a decision never applies to corrected punches.
+  /// Attendance facts captured at submission and synchronized with administrative corrections.
   checkInAt DateTime
   scheduledEndAt DateTime
   checkOutAt DateTime

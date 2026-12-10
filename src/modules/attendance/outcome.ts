@@ -48,7 +48,7 @@ type OvertimeRequestFacts = {
   creditedStartAt?: Date | null;
 };
 
-/** Corrected attendance cannot use an approval for different captured facts. */
+/** A request only matches when its captured facts equal the current attendance. */
 export function overtimeRequestMatchesAttendance(
   attendance: OvertimeAttendanceFacts,
   request: Pick<

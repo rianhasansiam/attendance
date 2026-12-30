@@ -580,6 +580,55 @@ integration(
 );
 
 integration(
+  "a shorter shift saves without rewriting or crediting ineligible overtime",
+  async () => {
+    const admin = await reviewer();
+    for (const extraMinutes of [0, 60]) {
+      const f = await fixture(37 * 60 + 5);
+      await complete(f);
+      const request = await db.overtimeRequest.findUniqueOrThrow({
+        where: { attendanceId: f.attendance.id },
+      });
+      if (extraMinutes === 60)
+        await reviewOvertimeRequest(admin, request.id, { status: "APPROVED" });
+      const original = await db.overtimeRequest.findUniqueOrThrow({
+        where: { id: request.id },
+      });
+      const checkOutAt = new Date(
+        request.scheduledEndAt.getTime() + extraMinutes * 60_000,
+      );
+      const corrected = await correctAttendance(admin, f.attendance.id, {
+        checkOutAt: checkOutAt.toISOString(),
+        reason: "Corrected a checkout recorded on the wrong day.",
+      });
+      assert.deepEqual(corrected.checkOutAt, checkOutAt);
+      assert.deepEqual(corrected.overtimeRequest, original);
+      const result = await report(f, admin);
+      assert.equal(result.items[0].overtimeApprovalMatchesAttendance, false);
+      assert.equal(result.items[0].approvedOvertimeMinutes, 0);
+      assert.equal(result.summary.overtimeMinutes, 0);
+      assert.deepEqual(
+        await db.attendanceEvent.findMany({
+          where: {
+            attendanceId: f.attendance.id,
+            type: { in: ["ADMIN_CORRECTION", "OVERTIME_REQUEST_SYNCED"] },
+          },
+          select: { type: true },
+        }),
+        [{ type: "ADMIN_CORRECTION" }],
+      );
+      if (original.status === "PENDING") {
+        await assert.rejects(
+          reviewOvertimeRequest(admin, request.id, { status: "APPROVED" }),
+          { code: "ATTENDANCE_CHANGED" },
+        );
+        await reviewOvertimeRequest(admin, request.id, { status: "REJECTED" });
+      }
+    }
+  },
+);
+
+integration(
   "saved overnight/end snapshots survive later assignment changes",
   async () => {
     const f = await fixture();

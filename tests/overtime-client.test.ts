@@ -9,6 +9,44 @@ import {
   attendanceIntent,
   recoveredAttendance,
 } from "../src/lib/client/attendance-recovery";
+import {
+  correctionPunches,
+  localPunchTime,
+} from "../src/lib/client/attendance-correction";
+
+test("editing one attendance time preserves the exact other punch", () => {
+  const original = {
+    checkInAt: new Date(2026, 11, 27, 14, 31, 42, 123).toISOString(),
+    checkOutAt: new Date(2026, 11, 29, 12, 37, 8, 456).toISOString(),
+  };
+  const form = new FormData();
+  form.set("checkInAt", localPunchTime(original.checkInAt));
+  form.set("checkOutAt", "2026-12-27T18:37");
+  assert.deepEqual(correctionPunches(form, original), {
+    checkInAt: original.checkInAt,
+    checkOutAt: new Date(2026, 11, 27, 18, 37).toISOString(),
+  });
+
+  form.set("checkInAt", "2026-12-27T15:00");
+  form.set("checkOutAt", localPunchTime(original.checkOutAt));
+  assert.deepEqual(correctionPunches(form, original), {
+    checkInAt: new Date(2026, 11, 27, 15).toISOString(),
+    checkOutAt: original.checkOutAt,
+  });
+});
+
+test("empty correction times clear existing punches and allow missing ones", () => {
+  const form = new FormData();
+  form.set("checkInAt", "");
+  form.set("checkOutAt", "");
+  assert.deepEqual(
+    correctionPunches(form, {
+      checkInAt: "2026-12-27T08:31:42.123Z",
+      checkOutAt: null,
+    }),
+    { checkInAt: null, checkOutAt: null },
+  );
+});
 
 const before: AttendanceRecord = {
   id: "attendance-1",

@@ -7,9 +7,8 @@ import { writeAudit } from "@/modules/audit/service";
 import { authorizeRole, isEmployeeRole } from "@/modules/auth/authorization";
 import { publicUserSelect } from "@/modules/employees/service";
 import { getShiftWindow } from "@/modules/shifts/calculations";
-import { attendanceOutcome } from "@/modules/attendance/outcome";
 import { resolveWorkingTimePolicy } from "@/modules/attendance/overtime-policy";
-import { calculateCorrection } from "./corrections";
+import { calculateCorrection, correctedOvertimeFacts } from "./corrections";
 import { deleteIdentity } from "./delete-identity";
 import {
   assertMayManageUser,
@@ -393,39 +392,13 @@ export async function correctAttendance(
         include: { lateApproval: true, overtimeRequest: true },
       });
       let resultWithSynchronizedOvertime = result;
-      if (previous.overtimeRequest) {
-        const correctedOutcome = attendanceOutcome({
-          ...result,
-          // Recalculate the request from the corrected attendance rather than
-          // from the old request snapshot returned by the attendance update.
-          overtimeRequest: null,
-        });
-        const requestedMinutes = correctedOutcome.extraWorkedMinutes;
-        if (
-          !result.checkInAt ||
-          !result.checkOutAt ||
-          !result.scheduledEndAt ||
-          requestedMinutes == null
-        )
-          throw new DomainError(
-            "OVERTIME_REQUEST_SYNC_REQUIRED",
-            "Attendance with an overtime request must retain complete overtime facts.",
-            409,
-          );
+      const overtimeFacts = previous.overtimeRequest
+        ? correctedOvertimeFacts(result)
+        : null;
+      if (previous.overtimeRequest && overtimeFacts) {
         const synchronizedRequest = await tx.overtimeRequest.update({
           where: { id: previous.overtimeRequest.id },
-          data: {
-            checkInAt: result.checkInAt,
-            scheduledEndAt: result.scheduledEndAt,
-            checkOutAt: result.checkOutAt,
-            requestedMinutes,
-            ruleVersion: result.ruleVersion,
-            requiredWorkMinutes: result.requiredWorkMinutes,
-            unpaidBreakMinutes: result.unpaidBreakMinutes,
-            creditedStartAt: correctedOutcome.isExcusedLate
-              ? correctedOutcome.creditedStartAt
-              : null,
-          },
+          data: overtimeFacts,
         });
         resultWithSynchronizedOvertime = {
           ...result,

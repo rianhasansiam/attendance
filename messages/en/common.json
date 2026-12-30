@@ -190,6 +190,7 @@
     "OVERTIME_REASON_REQUIRED": "Provide an overtime reason before checking out.",
     "OVERTIME_ALREADY_REVIEWED": "This overtime request has already been reviewed. Refresh the list.",
     "OVERTIME_ALREADY_REQUESTED": "This workday already has an overtime request. Refresh to view its decision.",
+    "OVERTIME_REQUEST_SYNC_REQUIRED": "This record has an overtime request. Keep both check-in and check-out times and make sure the shift has an end time.",
     "LEAVE_REQUESTS_DISABLED": "Leave requests are no longer available. Contact your administrator about attendance adjustments.",
     "ATTENDANCE_INCOMPLETE": "Check in and check out before requesting overtime.",
     "OVERTIME_NOT_ELIGIBLE": "This workday has no eligible extra time for a new request. Refresh attendance.",

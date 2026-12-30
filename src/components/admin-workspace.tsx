@@ -32,6 +32,10 @@ import {
 import { useUrlFilters, pageFromSearch } from "@/lib/client/use-url-filters";
 import { useErrorMessage } from "@/i18n/errors";
 import { isAmbiguousWrite } from "@/lib/client/attendance-ceremony";
+import {
+  correctionPunches,
+  localPunchTime,
+} from "@/lib/client/attendance-correction";
 import { useFreshness } from "@/store/freshness";
 import { useQueryView } from "@/store/use-query-view";
 import {
@@ -351,17 +355,12 @@ export function AdminReports({
     setActionError("");
     const form = new FormData(event.currentTarget);
     try {
-      const toIso = (key: string) => {
-        const value = String(form.get(key) || "");
-        return value ? new Date(value).toISOString() : null;
-      };
+      if (!editing || !editing.employee) return;
       const payload: CorrectionInput = {
         reason: String(form.get("reason") || ""),
         status: String(form.get("status")) as AttendanceStatus,
-        checkInAt: toIso("checkInAt"),
-        checkOutAt: toIso("checkOutAt"),
+        ...correctionPunches(form, editing),
       };
-      if (!editing || !editing.employee) return;
       await correctAttendance(
         editing.derived
           ? {
@@ -385,13 +384,6 @@ export function AdminReports({
       submitting.current = false;
       setBusy(false);
     }
-  }
-  function localDate(value: unknown) {
-    if (!value) return "";
-    const date = new Date(String(value));
-    return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 16);
   }
   return (
     <>
@@ -623,7 +615,7 @@ export function AdminReports({
             </p>
             <div className="form-grid">
               <FormField
-                row={{ checkInAt: localDate(editing.checkInAt) }}
+                row={{ checkInAt: localPunchTime(editing.checkInAt) }}
                 field={{
                   name: "checkInAt",
                   label: t("labels.checkIn"),
@@ -631,7 +623,7 @@ export function AdminReports({
                 }}
               />
               <FormField
-                row={{ checkOutAt: localDate(editing.checkOutAt) }}
+                row={{ checkOutAt: localPunchTime(editing.checkOutAt) }}
                 field={{
                   name: "checkOutAt",
                   label: t("labels.checkOut"),

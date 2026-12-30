@@ -2,6 +2,11 @@ import type { AttendanceStatus } from "@prisma/client";
 import type { z } from "zod";
 import { DomainError } from "@/lib/errors";
 import {
+  attendanceOutcome,
+  overtimeRequestMatchesAttendance,
+  type AttendanceOutcomeInput,
+} from "@/modules/attendance/outcome";
+import {
   resolveWorkingTimePolicy,
   type WorkingTimePolicy,
 } from "@/modules/attendance/overtime-policy";
@@ -12,6 +17,36 @@ import {
   type ShiftDefinition,
 } from "@/modules/shifts/calculations";
 import type { correctionSchema } from "./validation";
+
+/** Only synchronize an existing request if the corrected shift still qualifies. */
+export function correctedOvertimeFacts(record: AttendanceOutcomeInput) {
+  const { checkInAt, checkOutAt, scheduledEndAt } = record;
+  const outcome = attendanceOutcome({ ...record, overtimeRequest: null });
+  const requestedMinutes = outcome.extraWorkedMinutes;
+  if (!checkInAt || !checkOutAt || !scheduledEndAt || requestedMinutes == null)
+    throw new DomainError(
+      "OVERTIME_REQUEST_SYNC_REQUIRED",
+      "Attendance with an overtime request must retain complete overtime facts.",
+      409,
+    );
+
+  const facts = {
+    checkInAt,
+    checkOutAt,
+    scheduledEndAt,
+    requestedMinutes,
+    ruleVersion: outcome.ruleVersion,
+    requiredWorkMinutes: outcome.requiredWorkMinutes,
+    unpaidBreakMinutes: outcome.unpaidBreakMinutes,
+    creditedStartAt:
+      outcome.ruleVersion === 2 && outcome.isExcusedLate
+        ? outcome.creditedStartAt
+        : null,
+  };
+  // Keep an ineligible request as history. The same check prevents approval
+  // and payroll credit when its original punches no longer match.
+  return overtimeRequestMatchesAttendance(record, facts) ? facts : null;
+}
 
 export function calculateCorrection(
   previous: {

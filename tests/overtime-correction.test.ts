@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DomainError } from "../src/lib/errors";
-import { calculateCorrection } from "../src/modules/management/corrections";
+import {
+  calculateCorrection,
+  correctedOvertimeFacts,
+} from "../src/modules/management/corrections";
 
 const originalStart = new Date("2026-11-12T08:30:00Z");
 const originalEnd = new Date("2026-11-12T17:30:00Z");
@@ -28,6 +31,44 @@ const previous = {
     unpaidBreakMinutes: 60,
   },
 };
+
+test("corrections use the captured overtime threshold and credit rules", () => {
+  const checkInAt = new Date("2026-11-12T08:45:00Z");
+  const record = {
+    ...previous,
+    checkInAt,
+    checkOutAt: new Date("2026-11-12T18:30:00Z"),
+    status: "LATE",
+    lateMinutes: 15,
+    overtimeMinutes: 45,
+    lateApproval: {
+      status: "APPROVED" as const,
+      checkInAt,
+      scheduledStartAt: originalStart,
+      lateMinutes: 15,
+    },
+  };
+  assert.equal(correctedOvertimeFacts(record), null);
+  const legacy = {
+    ...record,
+    ruleVersion: 1,
+    requiredWorkMinutes: null,
+    unpaidBreakMinutes: null,
+  };
+  const facts = correctedOvertimeFacts(legacy);
+  assert.equal(facts?.requestedMinutes, 60);
+  assert.equal(facts?.creditedStartAt, null);
+  assert.equal(
+    correctedOvertimeFacts({
+      ...legacy,
+      checkOutAt: new Date("2026-11-12T18:29:00Z"),
+    }),
+    null,
+  );
+  assert.throws(() => correctedOvertimeFacts({ ...record, checkOutAt: null }), {
+    code: "OVERTIME_REQUEST_SYNC_REQUIRED",
+  });
+});
 
 test("correction keeps saved schedule, unpaid break, threshold, and timezone after shift edits", () => {
   const result = calculateCorrection(
